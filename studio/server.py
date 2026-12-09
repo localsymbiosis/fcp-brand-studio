@@ -53,6 +53,30 @@ def peaks(p: Project, mid: str, rate: int = 100) -> dict:
     return out
 
 
+def music_peaks(p: Project, rate: int = 50) -> dict:
+    """Waveform of the chosen music track, for the music lane."""
+    import subprocess
+    import numpy as np
+    from . import music
+    track = music.load_sound(p).get("track") or {}
+    f = music.music_dir(p) / track["file"] if track.get("file") else None
+    if not f or not f.exists():
+        return {"rate": rate, "data": [], "duration": 0}
+    cache = music.music_dir(p) / f"{f.stem}.peaks.json"
+    if cache.exists() and cache.stat().st_mtime >= f.stat().st_mtime:
+        return p.read_json(cache)
+    sr = rate * 160
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+                       capture_output=True)
+    x = np.frombuffer(r.stdout, dtype=np.int16).astype(np.float32) / 32768
+    n = len(x) // 160
+    pk = np.abs(x[: n * 160]).reshape(n, 160).max(axis=1) if n else np.zeros(0)
+    pk = np.sqrt(pk / (pk.max() + 1e-9)) if n else pk
+    out = {"rate": rate, "data": (pk * 255).astype(int).tolist(), "duration": round(len(x) / sr, 3)}
+    p.write_json(cache, out)
+    return out
+
+
 _THUMB_SLOTS = threading.BoundedSemaphore(2)  # at most two ffmpeg frame grabs at once (keeps fans quiet)
 
 
@@ -250,6 +274,12 @@ class Handler(BaseHTTPRequestHandler):
             if music.music_dir(p).resolve() in f.parents and f.exists():
                 return self._file(f)
             return self._json({"error": "not found"}, 404)
+        if path == "/api/texts":
+            from . import motion
+            return self._json({"texts": motion.load_texts(p), "presets": motion.PRESETS,
+                               "positions": motion.POSITIONS, "sizes": motion.SIZES})
+        if path == "/api/musicpeaks":
+            return self._json(music_peaks(p))
         if path == "/renders/mix.wav":
             return self._file(p.work / "renders" / "mix.wav")
         if path.startswith("/api/peaks/"):
@@ -287,7 +317,8 @@ class Handler(BaseHTTPRequestHandler):
                 t = music.fetch_track(music.Epidemic(), track, music.music_dir(p),
                                       target_s=(total + 3) if (total and fit) else None)
                 bt = music.beat_times(music.music_dir(p) / t["file"], t.get("bpm"))
-                music.save_sound(p, {"track": t, "beats": bt["beats"], "music_offset": 0.0, "music": True})
+                music.save_sound(p, {"track": t, "beats": bt["beats"], "music_offset": 0.0, "music_start": 0.0,
+                                    "music_len": None, "music": True})
                 moved = 0
                 if not fit and rc:  # the music leads: move every cut onto its beat
                     media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
@@ -326,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
             hist = p.work / "roughcut_history"
             hist.mkdir(parents=True, exist_ok=True)
             shutil.copy(p.roughcut_path, hist / f"{time.strftime('%Y%m%d-%H%M%S')}.json")
-            moved = music.snap_to_beats(rc, media, snd.get("beats") or [], snd.get("music_offset") or 0,
+            moved = music.snap_to_beats(rc, media, snd.get("beats") or [], music.beat_offset(snd),
                                         every=int(data.get("every") or snd.get("snap_every") or 1))
             p.write_json(p.roughcut_path, rc)
             return self._json({"moved": moved, "roughcut": rc, "stats": summarize(rc)})
@@ -358,6 +389,9 @@ class Handler(BaseHTTPRequestHandler):
                 p.write_json(p.roughcut_path, data)
                 p.set_stage("rough_cut", "approved" if data.get("approved") else "awaiting_approval")
                 return self._json({"ok": True, "stats": summarize(data)})
+            if path == "/api/texts":
+                from . import motion
+                return self._json({"texts": motion.save_texts(p, data.get("texts") or [])})
             if path == "/api/approve":
                 rc = p.read_json(p.roughcut_path)
                 rc["approved"] = True

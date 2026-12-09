@@ -312,9 +312,12 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
             filters.append(f"[1:v]scale={lw}:-1,format=rgba,colorchannelmixer=aa=0.85[lg]")
             filters.append(f"{chain}[lg]overlay={x}:{y}:shortest=1:enable='lt(t,{total:.3f})'[v1]")
             chain = "[v1]"
-        if opts.get("captions") or style.get("titles"):
+        from . import motion
+        texts = motion.load_texts(project) if opts.get("texts", True) else []
+        if opts.get("captions") or style.get("titles") or texts:
             s2 = dict(style, captions=bool(opts.get("captions") and style.get("captions")))
-            (tdp / "subs.ass").write_text(st.build_ass(edl, clips, rc.get("questions") or [], s2, W, H))
+            (tdp / "subs.ass").write_text(st.build_ass(edl, clips, rc.get("questions") or [], s2, W, H,
+                                                       texts=texts))
             fontsdir = ""
             if style.get("kit_dir") and Path(style["kit_dir"]).is_dir():
                 (tdp / "fonts").mkdir()

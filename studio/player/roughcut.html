@@ -79,8 +79,19 @@
   .note .t { color: var(--lav-hi); font-variant-numeric: tabular-nums; margin-right: 6px; }
   footer { border-top: 1px solid var(--line); background: rgba(8,8,10,.6); }
   #tlwrap { overflow-x: auto; overflow-y: hidden; }
-  #tlspace { height: 118px; min-width: 100%; }
-  #tl { display: block; position: sticky; left: 0; height: 118px; cursor: pointer; }
+  #tlspace { height: 164px; min-width: 100%; }
+  #tl { display: block; position: sticky; left: 0; height: 164px; cursor: pointer; }
+  #ov-motion { position: absolute; inset: 0; overflow: hidden; }
+  #ov-motion .mo { position: absolute; white-space: pre; line-height: 1.2; font-weight: 700; }
+  .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: 6px 0 4px; }
+  .presets button { padding: 7px 4px; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .presets button.on, .posgrid button.on { border-color: var(--lav); color: var(--text); background: rgba(179,172,217,.13); }
+  .posgrid { display: grid; grid-template-columns: repeat(3, 30px); gap: 3px; }
+  .posgrid button { padding: 2px 0; font-size: 12px; }
+  .nrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+  .nrow label { font-size: 11.5px; color: var(--dim); display: flex; flex-direction: column; gap: 3px; }
+  .nrow input { padding: 5px 8px; }
+  .btnrow { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
   .toolbar { display: flex; align-items: center; gap: 6px; padding: 8px 16px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
   .toolbar .tool { flex-direction: column; gap: 3px; padding: 6px 10px; font-size: 11px; color: var(--dim); background: transparent; border-color: transparent; }
   .toolbar .tool:hover { color: var(--text); background: rgba(255,255,255,.05); }
@@ -120,12 +131,13 @@
     <button data-panel="transcript" class="on"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h10"/></svg>Transcript</button>
     <button data-panel="brand"><svg viewBox="0 0 24 24"><path d="M12 3l8 5v8l-8 5-8-5V8z"/><path d="M10 9l5 3-5 3z"/></svg>Brand</button>
     <button data-panel="color"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor" stroke="none" opacity=".35"/><circle cx="12" cy="12" r="2.5"/></svg>Color</button>
+    <button data-panel="titles"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg>Titles</button>
     <button data-panel="sound"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Sound</button>
     <button data-panel="notes"><svg viewBox="0 0 24 24"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4"/></svg>Notes</button>
   </nav>
   <section class="center">
     <div class="viewer" id="viewer">
-      <div class="stage" id="stage"><video id="v" playsinline preload="auto"></video><img class="ov-logo" id="ov-logo" alt=""><div class="ov-title" id="ov-title"></div><div class="ov-cap" id="ov-cap"></div></div>
+      <div class="stage" id="stage"><video id="v" playsinline preload="auto"></video><img class="ov-logo" id="ov-logo" alt=""><div class="ov-title" id="ov-title"></div><div class="ov-cap" id="ov-cap"></div><div id="ov-motion"></div></div>
     </div>
     <div class="transport">
       <button class="play primary" id="play" title="Play / pause (space)">▶</button>
@@ -145,6 +157,7 @@
     <div class="grp">
       <button class="tool" id="split" title="Split at playhead (S)"><svg viewBox="0 0 24 24"><path d="M12 3v18M7 7l-4 5 4 5M17 7l4 5-4 5"/></svg>Split</button>
       <button class="tool" id="del" title="Cut the piece under the playhead (Delete)"><svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="3"/><circle cx="6" cy="17" r="3"/><path d="M8.5 8.5L20 19M8.5 15.5L20 5"/></svg>Cut</button>
+      <button class="tool" id="addtitle" title="Add an animated title at the playhead (T)"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg>Title</button>
       <button class="tool" id="undo" title="Undo (⌘Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg>Undo</button>
     </div>
     <div class="grp"><span class="lbl">Zoom</span><input id="zoom" type="range" min="2" max="200" value="20" style="width:110px"></div>
@@ -163,6 +176,7 @@ const v = $('#v');
 let P = null, rc = null, media = {}, seq = [], total = 0, cur = 0, playing = false, curMedia = null;
 let undo = [], saveTimer = null, peaks = {}, scale = 20, panel = 'transcript';
 let STYLE = null, GRADES = {}, KITS = [], OV = {captions: [], titles: []};
+let TX = [], TXP = {}, selText = null, mpk = null, txSaveT = null, lastMo = '';
 let ASPECT = 'source', FR = [], SND = null, srcAR = 16 / 9, mixOn = false, mixState = '', mixTimer = null;
 const ARS = {'16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:5': 0.8};
 const mixAudio = new Audio(); mixAudio.preload = 'auto';
@@ -181,6 +195,8 @@ async function load() {
     try { peaks[id] = await api(BASE + '/api/peaks/' + id); } catch { } }));
   await loadStyle();
   try { SND = await api(BASE + '/api/sound'); } catch { SND = null; }
+  try { const r = await api(BASE + '/api/texts'); TX = r.texts; TXP = r.presets; } catch { }
+  loadMusicPeaks();
   const fm = (SND?.formats || []).filter(f => ARS[f] && f !== '16:9');
   if (fm.length) ASPECT = fm[0];
   renderAspect(); await loadFraming();
@@ -362,6 +378,7 @@ function overlays(t) {
   }
   const T = $('#ov-title'), tc = STYLE?.titles ? OV.titles.find(x => t >= x.s && t <= x.e) : null;
   if ((tc?.text || '') !== lastTitle) { lastTitle = tc?.text || ''; T.style.display = tc ? 'block' : 'none'; T.textContent = lastTitle; }
+  motionOverlay(t);
 }
 
 // --- right panels -------------------------------------------------------------
@@ -373,6 +390,7 @@ function showPanel(name) {
     renderClips();
   } else if (name === 'brand') renderBrand();
   else if (name === 'sound') renderSound();
+  else if (name === 'titles') renderTitles();
   else if (name === 'color') renderColor();
   else renderNotes();
 }
@@ -536,7 +554,9 @@ function playPreview(url, btn) {
   $$('[data-prev]').forEach(b => b.textContent = '▶'); preview.src = url; preview.play(); btn.textContent = '❚❚';
   preview.onended = () => btn.textContent = '▶';
 }
-async function reloadSound() { SND = await api(BASE + '/api/sound'); if (panel === 'sound') renderSound(); draw(); }
+async function reloadSound() { const f = SND?.sound?.track?.file; SND = await api(BASE + '/api/sound');
+  if (SND.sound?.track?.file !== f) loadMusicPeaks(); if (panel === 'sound') renderSound(); draw(); }
+async function loadMusicPeaks() { try { mpk = await api(BASE + '/api/musicpeaks'); } catch { mpk = null; } draw(); }
 async function saveSound(p) { const r = await api(BASE + '/api/sound', p); SND.sound = r.sound; mixChanged(); }
 function trackRow(t, on) {
   return `<div class="track ${on ? 'on' : ''}">${t.cover ? `<img src="${esc(t.cover)}" alt="">` : '<img alt="">'}
@@ -566,6 +586,13 @@ function renderSound() {
   box.innerHTML = `
     <label class="f">Music</label>
     ${t ? trackRow(t, true) : '<p class="faint">No music yet.</p>'}
+    ${t ? (() => { const m = musicSpan(); return `<p class="help">Drag the music bar on the timeline to move it. Drag either end to trim it or change its length.</p>
+    <div class="nrow"><label>Starts in the edit at (s)<input type="number" step="0.1" min="0" id="m-start" value="${m.start.toFixed(1)}"></label>
+      <label>Song starts from (s)<input type="number" step="0.1" min="0" id="m-off" value="${m.off.toFixed(1)}"></label>
+      <label>Length (s)<input type="number" step="0.1" min="0.5" id="m-len" value="${m.len.toFixed(1)}"></label>
+      <label>&nbsp;<button id="m-full" title="Run the music to the end of the edit">Fill to the end</button></label></div>
+    <div class="sl">Fade in<input type="range" min="0" max="6" step="0.1" value="${S.music_fade_in || 0}" id="m-fi"><b>${(+S.music_fade_in || 0).toFixed(1)} s</b></div>
+    <div class="sl">Fade out<input type="range" min="0" max="8" step="0.1" value="${S.music_fade_out ?? 2.5}" id="m-fo"><b>${(+(S.music_fade_out ?? 2.5)).toFixed(1)} s</b></div>`; })() : ''}
     <div class="trow"><span>Fit</span><span class="seg3" id="fit"><button data-v="cut_to_music" class="${S.fit !== 'fit_music' ? 'on' : ''}" title="The song plays as written; your cuts move onto its beat">Cut to the music</button><button data-v="fit_music" class="${S.fit === 'fit_music' ? 'on' : ''}" title="Epidemic Sound edits the song to your cut's length">Fit music to cut</button></span></div>
     <div class="trow"><span>Cut on</span><span class="seg3" id="every">${[[1, 'Every beat'], [2, 'Every 2 beats'], [4, 'Every bar']].map(([n, l]) => `<button data-v="${n}" class="${(S.snap_every || 1) == n ? 'on' : ''}">${l}</button>`).join('')}</span></div>
     <div class="trow"><span>Hear the mix while playing</span><span class="toggle ${mixOn ? 'on' : ''}" id="mixon"></span></div>
@@ -605,6 +632,14 @@ function renderSound() {
   if (t) {
     $('#ddb').oninput = e => e.target.nextElementSibling.textContent = e.target.value + ' dB';
     $('#ddb').onchange = e => saveSound({duck_db: +e.target.value});
+    const setSpan = async p => { Object.assign(SND.sound, p); await saveSound(p); draw(); renderSound(); };
+    $('#m-start').onchange = e => setSpan({music_start: Math.max(0, +e.target.value || 0)});
+    $('#m-off').onchange = e => setSpan({music_offset: Math.max(0, Math.min(+e.target.value || 0, (musicSpan().td || 1e9) - 0.5))});
+    $('#m-len').onchange = e => setSpan({music_len: Math.max(0.5, +e.target.value || 0.5)});
+    $('#m-full').onclick = () => setSpan({music_len: null});
+    ['fi', 'fo'].forEach(k => { const r = $('#m-' + k);
+      r.oninput = () => r.nextElementSibling.textContent = (+r.value).toFixed(1) + ' s';
+      r.onchange = () => { const p = {[k === 'fi' ? 'music_fade_in' : 'music_fade_out']: +r.value}; Object.assign(SND.sound, p); saveSound(p); draw(); }; });
     $('#snap').onclick = async () => { const r = await api(BASE + '/api/sound/snap', {});
       undo.push(JSON.stringify(rc.clips)); rc = r.roughcut; rebuild(); draw(); refreshOverlays(); loadFraming(); mixChanged();
       toast(r.moved ? `${r.moved} cuts now land on the beat` : 'Cuts were already on the beat (or too close to words to move)'); };
@@ -715,12 +750,124 @@ function renderNotes() {
   $$('.note').forEach(d => d.onclick = () => seekRec(+d.dataset.t));
 }
 
+// --- titles & motion text ------------------------------------------------------
+const MO_SIZES = {s: 3.4, m: 4.8, l: 6.8, xl: 9.5}, MO_OUT = 0.35, MONO_CSS = 'Menlo, "SF Mono", ui-monospace, monospace';
+const GLY = '01#%&@$<>/=+*ABCDEFGHKXZ';
+function rand(seed) { let h = 1779033703; for (const ch of seed) h = Math.imul(h ^ ch.charCodeAt(0), 3432918353);
+  return () => { h = Math.imul(h ^ h >>> 15, h | 1); h ^= h + Math.imul(h ^ h >>> 7, h | 61); return ((h ^ h >>> 14) >>> 0) / 4294967296; }; }
+const ease = v => 1 - Math.pow(1 - Math.min(1, Math.max(0, v)), 3);
+function moLayout(x, W, H) {  // same maths as studio/motion.py layout
+  const tall = H > W * 1.2, unit = Math.min(W, H), size = unit * MO_SIZES[x.size || 'm'] / 100 * (tall ? 1.1 : 1);
+  const sub = x.sub ? Math.max(unit * 0.024, size * 0.42) : 0, bh = size * 1.2 + (sub ? sub * 1.6 : 0);
+  const [top, side] = [x.pos.split('-')[0], x.pos.split('-').pop()];
+  const ax = side === 'left' ? 0 : side === 'right' ? 1 : 0.5, px = side === 'left' ? W * .06 : side === 'right' ? W * .94 : W / 2;
+  const y = top === 'upper' ? H * (tall ? .16 : .1) : top === 'lower' ? H * (tall ? .66 : .84) - bh : H / 2 - bh / 2;
+  return {x: px, y, ax, size, sub, bh};
+}
+function moHTML(x, u, W, H) {
+  const k = STYLE?.kit_data, c = k?.colors || {text: '#ffffff', accent: '#c6c0e6', secondary: '#1b1b20'};
+  const L = moLayout(x, W, H), text = x.upper ? x.text.toUpperCase() : x.text, sz = L.size;
+  const mono = x.font === 'mono' || x.preset === 'typewriter' || x.preset === 'decode';
+  const w = text.length * sz * (mono ? .62 : .58), left = L.x - w * L.ax, out = Math.min(1, Math.max(0, (x.dur - u) / MO_OUT));
+  const font = mono ? MONO_CSS : kitFont(k, x.font === 'body' ? 'body' : 'heading');
+  let op = out, inner = esc(text), tf = `translateX(${-L.ax * 100}%)`, css = '', pre = '';
+  const R = rand(x.id + ':' + Math.floor(u / 0.05));
+  switch (x.preset) {
+    case 'fade': op *= ease(u / .3); break;
+    case 'typewriter': { const st = Math.min(.06, 1.2 / Math.max(1, text.length)), n = Math.floor(u / st) + 1;
+      if (n <= text.length) inner = esc(text.slice(0, n)) + `<span style="color:${c.accent}">▌</span>`; break; }
+    case 'decode': if (u < .8) inner = esc([...text].map((ch, i) => ch === ' ' || u >= .15 + .6 * i / Math.max(1, text.length) ? ch : GLY[Math.floor(R() * GLY.length)]).join('')); break;
+    case 'slide': { const pad = sz * .45, pw = w + pad * 2, ph = L.bh + pad, f = ease(u / .42), bw = Math.max(3, sz * .12);
+      pre = `<div class="mo" style="left:${left - pad}px;top:${L.y - pad / 2}px;width:${pw * f}px;height:${ph}px;background:${c.secondary}c0;opacity:${out}"></div>
+        <div class="mo" style="left:${left - pad - bw}px;top:${L.y - pad / 2}px;width:${bw}px;height:${ph * ease(u / .26)}px;background:${c.accent};opacity:${out}"></div>`;
+      tf += ` translateX(${-sz * 1.2 * (1 - ease((u - .12) / .44))}px)`; op *= ease(u / .3); break; }
+    case 'glitch': if (u < .45) { const dx = (R() * 2 - 1) * sz * .18, dy = (R() * 2 - 1) * sz * .06;
+      css = `text-shadow:${dx}px ${dy}px 0 rgba(255,0,0,.7),${-dx}px ${-dy}px 0 rgba(0,255,255,.7);`; op *= [1, .8, .45][Math.floor(R() * 3)]; } break;
+    case 'pop': inner = text.split(/\s+/).map((wd, i) => { const v = u - i * .11;
+      return `<span style="display:inline-block;opacity:${v >= 0 ? 1 : 0};transform:scale(${1 + .45 * (1 - ease(v / .22))})">${esc(wd)}</span>`; }).join(' '); break;
+    case 'tracking': { const e = ease(u / 1.1); css = `letter-spacing:${sz * (.5 - .42 * e)}px;filter:blur(${8 * (1 - e) / 3}px);`; op *= Math.min(1, u / .5); break; }
+    case 'hud': { const g = sz * .35, x0 = left - g, y0 = L.y - g * .6, x1 = left + w + g, y1 = L.y + L.bh + g * .4, arm = sz * .55, th = Math.max(2, sz * .07);
+      const f = ease(u / .38), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, mv = (a, ce) => ce + (a - ce) * (.4 + .6 * f);
+      pre = [[x0, y0, 'top', 'left'], [x1 - arm, y0, 'top', 'right'], [x0, y1 - arm, 'bottom', 'left'], [x1 - arm, y1 - arm, 'bottom', 'right']].map(([sx, sy, b1, b2]) =>
+        `<div class="mo" style="left:${mv(sx, cx)}px;top:${mv(sy, cy)}px;width:${arm}px;height:${arm}px;box-sizing:border-box;border-${b1}:${th}px solid ${c.accent};border-${b2}:${th}px solid ${c.accent};opacity:${out * Math.min(1, u / .15)}"></div>`).join('');
+      op *= Math.min(1, Math.max(0, (u - .2) / .36)); break; }
+    case 'wipe': { const f = Math.pow(Math.min(1, u / .65), .6), r = (w + 2 * sz) * f - sz;
+      css = `clip-path:inset(-50% calc(100% - ${Math.max(0, r)}px) -50% 0);`; tf = 'none';
+      if (u < .65) pre = `<div class="mo" style="left:${left - sz + (w + 2 * sz) * u / .65}px;top:${L.y}px;width:${Math.max(2, sz * .08)}px;height:${sz * 1.2}px;background:${c.accent}"></div>`;
+      break; }
+  }
+  const fg = x.color === 'accent' ? c.accent : c.text;
+  const main = `<div class="mo" style="left:${x.preset === 'wipe' ? left : L.x}px;top:${L.y}px;transform:${tf};font-family:${esc(font)};font-size:${sz}px;color:${fg};opacity:${op};text-shadow:0 1px ${sz / 22}px rgba(0,0,0,.5);${css}">${inner}</div>`;
+  let sub = '';
+  if (x.sub) { const s = x.upper ? x.sub.toUpperCase() : x.sub, stp = Math.min(35, Math.floor(900 / Math.max(1, s.length))) / 1000;
+    const n = Math.max(0, Math.min(s.length, Math.floor((u - .35) / stp) + 1));
+    sub = `<div class="mo" style="left:${L.x}px;top:${L.y + sz * 1.25}px;transform:translateX(${-L.ax * 100}%);font:400 ${L.sub}px ${MONO_CSS};letter-spacing:${L.sub * .12}px;color:${x.color === 'text' ? c.accent : c.text};opacity:${out}">${esc(s.slice(0, n))}<span style="opacity:0">${esc(s.slice(n))}</span></div>`; }
+  const bd = x.backdrop ? `<div class="mo" style="inset:0;background:rgba(0,0,0,.56);opacity:${Math.min(ease(u / .3), out)}"></div>` : '';
+  return bd + pre + main + sub;
+}
+function motionOverlay(t) {
+  const M = $('#ov-motion'), act = TX.filter(x => t >= x.at && t <= x.at + x.dur);
+  if (!act.length) { if (lastMo) { M.innerHTML = ''; lastMo = ''; } return; }
+  const W = M.clientWidth, H = M.clientHeight, html = act.map(x => moHTML(x, t - x.at, W, H)).join('');
+  if (html !== lastMo) { M.innerHTML = html; lastMo = html; }
+}
+function saveTextsSoon(ms = 500) { clearTimeout(txSaveT); $('#save').textContent = 'Unsaved';
+  txSaveT = setTimeout(async () => { try { await api(BASE + '/api/texts', {texts: TX}); $('#save').textContent = 'Saved'; } catch { $('#save').textContent = 'Save failed'; } }, ms); }
+function textsChanged(rerender) { lastMo = null; dirty = true; draw(); saveTextsSoon(); if (rerender) renderTitles(); }
+let lastPreset = 'slide';
+function addTitle() {
+  const prev = TX.find(x => x.id === selText) || {};
+  const t = {id: Math.random().toString(36).slice(2, 10), text: 'New title', sub: '', at: +recNow().toFixed(2), dur: 4, preset: prev.preset || lastPreset,
+    pos: prev.pos || 'upper-left', size: prev.size || 'm', font: prev.font || 'heading', color: 'text', upper: prev.upper ?? true, backdrop: false};
+  TX.push(t); selText = t.id; showPanel('titles'); textsChanged(); setTimeout(() => $('#tx-text')?.select(), 0);
+}
+function removeTitle(id) { TX = TX.filter(x => x.id !== id); if (selText === id) selText = null; textsChanged(panel === 'titles'); }
+const POS_ICON = {'upper-left': '↖', 'upper-right': '↗', 'center': '◎', 'lower-left': '↙', 'lower-center': '↓', 'lower-right': '↘'};
+function renderTitles() {
+  $('#ph').innerHTML = `<h2>Titles & text</h2><p class="help">Animated titles sit on the T lane above your video. Drag one to move it, or drag an end to change how long it stays up.</p>`;
+  const it = TX.find(x => x.id === selText), seg = (id, opts, val) => `<span class="seg3" id="${id}">${opts.map(([v, l]) => `<button data-v="${v}" class="${val === v ? 'on' : ''}">${l}</button>`).join('')}</span>`;
+  $('#pb').innerHTML = `<button class="primary" id="tadd" style="width:100%">+ Add a title at the playhead</button>
+    ${it ? `<label class="f" style="margin-top:14px">Text</label><input id="tx-text" type="text" value="${esc(it.text)}" maxlength="200">
+    <label class="f">Second line</label><input id="tx-sub" type="text" value="${esc(it.sub)}" placeholder="Optional: a name, role, place or figure" maxlength="200">
+    <label class="f">Animation</label><div class="presets">${Object.entries(TXP).map(([k, l]) => `<button data-pre="${k}" class="${it.preset === k ? 'on' : ''}" title="${esc(l)}">${esc(l)}</button>`).join('')}</div>
+    <div class="trow"><span>Position</span><span class="posgrid">${['upper-left', 'center', 'upper-right', 'lower-left', 'lower-center', 'lower-right'].map(p => `<button data-pos="${p}" class="${it.pos === p ? 'on' : ''}" title="${p.replace('-', ' ')}">${POS_ICON[p]}</button>`).join('')}</span></div>
+    <div class="trow"><span>Size</span>${seg('tx-size', [['s', 'S'], ['m', 'M'], ['l', 'L'], ['xl', 'XL']], it.size)}</div>
+    <div class="trow"><span>Typeface</span>${seg('tx-font', [['heading', 'Heading'], ['body', 'Body'], ['mono', 'Mono']], it.font)}</div>
+    <div class="trow"><span>Colour</span>${seg('tx-color', [['text', 'Brand text'], ['accent', 'Accent']], it.color)}</div>
+    <div class="trow"><span>Capitals</span><span class="toggle ${it.upper ? 'on' : ''}" id="tx-upper"></span></div>
+    <div class="trow"><span>Dim the picture behind</span><span class="toggle ${it.backdrop ? 'on' : ''}" id="tx-bd"></span></div>
+    <div class="nrow"><label>Starts at (s)<input type="number" step="0.1" min="0" id="tx-at" value="${it.at}"></label><label>On screen for (s)<input type="number" step="0.1" min="0.5" id="tx-dur" value="${it.dur}"></label></div>
+    <div class="btnrow"><button id="tx-play">▶ Preview</button><button id="tx-dup">Duplicate</button><button class="ghost" id="tx-del">Delete</button></div>`
+    : `<p class="help" style="margin-top:12px">Pick a title below or on the timeline to edit it. Brand fonts and colours come from the project's brand kit.</p>`}
+    <label class="f" style="margin-top:18px">In this edit</label>
+    ${TX.length ? TX.slice().sort((a, b) => a.at - b.at).map(x => `<div class="crow" data-sel="${x.id}" style="cursor:pointer;${x.id === selText ? 'color:var(--text)' : ''}"><span class="t" style="color:var(--lav-hi)">${fmt(x.at)}</span>
+      <span class="n">${esc(x.text)}</span><span class="chip">${esc(TXP[x.preset] || x.preset)}</span><button class="ghost" data-rm="${x.id}" title="Delete">✕</button></div>`).join('') : '<p class="faint">No titles yet.</p>'}`;
+  $('#tadd').onclick = addTitle;
+  $$('[data-sel]').forEach(r => r.onclick = e => { if (e.target.dataset.rm) return; selText = r.dataset.sel; const t = TX.find(x => x.id === selText);
+    seekRec(t.at + Math.min(1, t.dur / 2)); renderTitles(); draw(); });
+  $$('[data-rm]').forEach(b => b.onclick = () => removeTitle(b.dataset.rm));
+  if (!it) return;
+  const set = (p, rer) => { Object.assign(it, p); textsChanged(rer); };
+  $('#tx-text').oninput = e => { set({text: e.target.value}); const r = $(`[data-sel="${it.id}"] .n`); if (r) r.textContent = e.target.value; };
+  $('#tx-sub').oninput = e => set({sub: e.target.value});
+  $$('[data-pre]').forEach(b => b.onclick = () => { lastPreset = b.dataset.pre; set({preset: b.dataset.pre}, true); seekRec(it.at + 0.01); if (!playing) togglePlay(); });
+  $$('[data-pos]').forEach(b => b.onclick = () => set({pos: b.dataset.pos}, true));
+  [['#tx-size', 'size'], ['#tx-font', 'font'], ['#tx-color', 'color']].forEach(([s, k]) => $$(s + ' button').forEach(b => b.onclick = () => set({[k]: b.dataset.v}, true)));
+  $('#tx-upper').onclick = () => set({upper: !it.upper}, true);
+  $('#tx-bd').onclick = () => set({backdrop: !it.backdrop}, true);
+  $('#tx-at').onchange = e => set({at: Math.max(0, +e.target.value || 0)}, true);
+  $('#tx-dur').onchange = e => set({dur: Math.max(0.5, +e.target.value || 0.5)}, true);
+  $('#tx-play').onclick = () => { seekRec(it.at); if (!playing) togglePlay(); };
+  $('#tx-dup').onclick = () => { const d = {...it, id: Math.random().toString(36).slice(2, 10), at: +(it.at + it.dur).toFixed(2)}; TX.push(d); selText = d.id; textsChanged(true); };
+  $('#tx-del').onclick = () => removeTitle(it.id);
+}
+
 // --- timeline ----------------------------------------------------------------
 const tl = $('#tl'), ctx = tl.getContext('2d'), tlwrap = $('#tlwrap');
 let tlW = 0;
 function sizeTL() {  // canvas is only as wide as the visible strip; the spacer gives the scroll width
   const dpr = window.devicePixelRatio || 1, w = tlwrap.clientWidth;
-  if (w !== tlW || tl.width !== Math.round(w * dpr)) { tlW = w; tl.style.width = w + 'px'; tl.width = Math.round(w * dpr); tl.height = Math.round(118 * dpr); }
+  if (w !== tlW || tl.width !== Math.round(w * dpr)) { tlW = w; tl.style.width = w + 'px'; tl.width = Math.round(w * dpr); tl.height = Math.round(TLH * dpr); }
 }
 new ResizeObserver(() => { sizeTL(); draw(); }).observe(tlwrap);
 const tlX = e => e.offsetX + tlwrap.scrollLeft;  // pointer → timeline x
@@ -732,6 +879,19 @@ function thumbImg(mid, t) {
   return thumbs[key].complete && thumbs[key].naturalWidth ? thumbs[key] : null;
 }
 function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
+const TLH = 164, LT = 14, LV = 36, LA = 84, LM = 128;  // lanes: titles, video, clip audio, music
+function textRows() {  // overlapping titles share the T lane in stacked rows
+  const ends = [], row = {};
+  TX.slice().sort((a, b) => a.at - b.at).forEach(t => { let r = ends.findIndex(e => e <= t.at + 1e-3); if (r < 0) r = ends.length; ends[r] = t.at + t.dur; row[t.id] = r; });
+  return {row, n: Math.max(1, ends.length), h: 18 / Math.max(1, ends.length)};
+}
+function musicSpan() {  // same maths as studio/music.py music_span
+  const S = SND?.sound; if (!S?.track) return null;
+  const td = +S.track.duration || mpk?.duration || 1e9, start = Math.max(0, +S.music_start || 0), off = Math.max(0, +S.music_offset || 0);
+  let len = S.music_len == null ? Math.max(0, total - start) : Math.max(0, +S.music_len);
+  len = Math.min(len, Math.max(0, td - off), Math.max(0, total - start));
+  return {start, off, len, td};
+}
 function draw() {
   if (!rc) return;
   const dpr = tl.width / Math.max(1, tlW), view0 = tlwrap.scrollLeft, view1 = view0 + tlW;
@@ -740,39 +900,60 @@ function draw() {
   ctx.fillStyle = '#5d5b66'; ctx.font = '10px -apple-system, system-ui';
   const step = scale > 60 ? 1 : scale > 15 ? 5 : scale > 5 ? 15 : 60;
   for (let t = Math.max(0, Math.floor((view0 - 60) / scale / step) * step); t <= total && X(t) < view1; t += step) {
-    ctx.fillRect(X(t), 2, 1, 5); ctx.fillText(fmt(t).replace(/\.\d$/, ''), X(t) + 3, 11); }
+    ctx.fillRect(X(t), 2, 1, 4); ctx.fillText(fmt(t).replace(/\.\d$/, ''), X(t) + 3, 10); }
+  ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.fillRect(X(0), LT, Math.max(0, X(total) - X(0)), 18); ctx.fillRect(X(0), LM, Math.max(0, X(total) - X(0)), 30);
+  ctx.fillStyle = '#4c4a55'; ctx.fillText('T', 6, LT + 13); ctx.fillText('♪', 5, LM + 19);
   let lastCi = -1;
   seq.forEach((s, i) => {
     const x0 = X(s.rec), x1 = X(s.rec + s.out - s.in), c = rc.clips[s.ci], w = Math.max(1, x1 - x0 - 1);
     if (x1 < view0 - 50 || x0 > view1 + 50) return;
-    ctx.save(); rr(x0, 16, w, 44, 5); ctx.clip();
-    ctx.fillStyle = '#1d1c22'; ctx.fillRect(x0, 16, w, 44);
+    ctx.save(); rr(x0, LV, w, 44, 5); ctx.clip();
+    ctx.fillStyle = '#1d1c22'; ctx.fillRect(x0, LV, w, 44);
     const tw = 78;
     for (let x = x0 + Math.max(0, Math.floor((view0 - x0) / tw)) * tw; x < Math.min(x1, view1); x += tw) { const st = Math.floor(s.in + (x - x0) / scale); const im = thumbImg(s.media, st);
-      if (im) ctx.drawImage(im, x, 16, tw, 44); }
-    if (i !== cur) { ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(x0, 16, w, 44); }
+      if (im) ctx.drawImage(im, x, LV, tw, 44); }
+    if (i !== cur) { ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(x0, LV, w, 44); }
     ctx.restore();
-    ctx.strokeStyle = i === cur ? '#c6c0e6' : qColor(c.question_id) + '99'; ctx.lineWidth = i === cur ? 2 : 1; rr(x0 + .5, 16.5, w - 1, 43, 5); ctx.stroke();
+    ctx.strokeStyle = i === cur ? '#c6c0e6' : qColor(c.question_id) + '99'; ctx.lineWidth = i === cur ? 2 : 1; rr(x0 + .5, LV + .5, w - 1, 43, 5); ctx.stroke();
     const pk = peaks[s.media];
-    ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.fillRect(x0, 66, w, 34);
+    ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.fillRect(x0, LA, w, 26);
     if (pk) { ctx.fillStyle = i === cur ? 'rgba(198,192,230,.9)' : 'rgba(160,150,220,.55)';
       for (let x = Math.max(x0, view0), xe = Math.min(x1 - 1, view1); x < xe; x++) { const st = s.in + (x - x0) / scale, k = Math.floor(st * pk.rate);
-        const a = (pk.data[k] || 0) / 255 * 15; ctx.fillRect(x, 83 - a, 1, Math.max(1, a * 2)); } }
-    if (s.ci !== lastCi) { ctx.fillStyle = qColor(c.question_id); ctx.fillRect(x0, 104, Math.min(w, 40), 2);
-      ctx.fillStyle = '#8e8c98'; ctx.fillText((c.question_id || '·') + (c.kind === 'question' ? ' ?' : ''), x0 + 2, 116); lastCi = s.ci; }
+        const a = (pk.data[k] || 0) / 255 * 12; ctx.fillRect(x, LA + 13 - a, 1, Math.max(1, a * 2)); } }
+    if (s.ci !== lastCi) { ctx.fillStyle = qColor(c.question_id); ctx.fillRect(x0, LA + 29, Math.min(w, 40), 2);
+      ctx.fillStyle = '#8e8c98'; ctx.fillText((c.question_id || '·') + (c.kind === 'question' ? ' ?' : ''), x0 + 44, LA + 34); lastCi = s.ci; }
   });
-  const S = SND?.sound;
-  if (S?.track && S.music !== false) {
-    ctx.fillStyle = 'rgba(198,192,230,.35)';
-    (S.beats || []).forEach(b => { const t = b - (S.music_offset || 0); if (t >= 0 && t <= total) ctx.fillRect(X(t), 100, 1, 4); });
-    const lab = '♪ ' + S.track.title; ctx.fillStyle = '#a7a2c9';
-    ctx.fillText(lab, Math.min(X(total), view1) - ctx.measureText(lab).width - 8, 116);
-  }
-  (S?.sfx || []).forEach(x => { ctx.fillStyle = '#c6c0e6'; ctx.beginPath(); const px = X(x.at);
-    ctx.moveTo(px, 62); ctx.lineTo(px + 4, 66); ctx.lineTo(px, 70); ctx.lineTo(px - 4, 66); ctx.fill(); });
-  (P?.notes || []).forEach(n => { ctx.fillStyle = '#e8c37a'; ctx.beginPath(); ctx.moveTo(X(n.t) - 4, 12); ctx.lineTo(X(n.t) + 4, 12); ctx.lineTo(X(n.t), 18); ctx.fill(); });
-  const px = X(recNow()); ctx.fillStyle = '#fff'; ctx.fillRect(px - 1, 12, 2, 92);
-  ctx.beginPath(); ctx.arc(px, 12, 4, 0, Math.PI * 2); ctx.fill();
+  // titles lane
+  const TR = textRows();
+  TX.forEach(x => { const x0 = X(x.at), x1 = X(x.at + x.dur), on = x.id === selText, ty = LT + TR.row[x.id] * TR.h, th = TR.h - (TR.n > 1 ? 1 : 0); if (x1 < view0 || x0 > view1) return;
+    ctx.save(); rr(x0, ty, Math.max(4, x1 - x0 - 1), th, TR.n > 1 ? 2 : 4); ctx.fillStyle = on ? 'rgba(198,192,230,.85)' : 'rgba(179,172,217,.3)'; ctx.fill(); ctx.clip();
+    ctx.fillStyle = on ? '#1b1a22' : '#e6e3f3'; if (TR.n < 3) { ctx.font = TR.n > 1 ? '8px -apple-system, system-ui' : '10px -apple-system, system-ui'; ctx.fillText('T  ' + (x.text || '…'), x0 + 6, ty + th - (TR.n > 1 ? 1.5 : 5)); }
+    ctx.restore(); ctx.font = '10px -apple-system, system-ui';
+    if (on) { ctx.fillStyle = '#fff'; ctx.fillRect(x0, ty + 1, 2, th - 2); ctx.fillRect(x1 - 3, ty + 1, 2, th - 2); } });
+  // music lane: the music clip, its waveform, beats and fades
+  const S = SND?.sound, m = musicSpan();
+  if (m && S.music !== false && m.len > 0) {
+    const x0 = X(m.start), x1 = X(m.start + m.len), w = Math.max(4, x1 - x0);
+    ctx.save(); rr(x0, LM, w, 30, 5); ctx.fillStyle = 'rgba(179,172,217,.16)'; ctx.fill(); ctx.clip();
+    if (mpk?.data?.length) { ctx.fillStyle = 'rgba(198,192,230,.55)';
+      for (let x = Math.max(x0, view0), xe = Math.min(x1, view1); x < xe; x++) { const k = Math.floor((m.off + (x - x0) / scale) * mpk.rate);
+        const a = (mpk.data[k] || 0) / 255 * 11; ctx.fillRect(x, LM + 17 - a, 1, Math.max(1, a * 2)); } }
+    ctx.fillStyle = 'rgba(230,226,245,.5)';
+    (S.beats || []).forEach(b => { const t = b - m.off + m.start; if (t >= m.start && t <= m.start + m.len) ctx.fillRect(X(t), LM + 26, 1, 4); });
+    const fi = Math.min(+S.music_fade_in || 0, m.len / 2) * scale, fo = Math.min(+(S.music_fade_out ?? 2.5), m.len / 2) * scale;
+    ctx.strokeStyle = 'rgba(232,195,122,.9)'; ctx.lineWidth = 1.2; ctx.beginPath();
+    if (fi > 0) { ctx.moveTo(x0, LM + 30); ctx.lineTo(x0 + fi, LM + 2); }
+    if (fo > 0) { ctx.moveTo(x1 - fo, LM + 2); ctx.lineTo(x1, LM + 30); } ctx.stroke();
+    ctx.fillStyle = '#e6e3f3'; ctx.fillText('♪ ' + S.track.title, Math.max(x0, view0) + 6, LM + 11);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(198,192,230,.7)'; ctx.lineWidth = 1; rr(x0 + .5, LM + .5, w - 1, 29, 5); ctx.stroke();
+    ctx.fillStyle = '#c6c0e6'; ctx.fillRect(x0 + 2, LM + 9, 2, 12); ctx.fillRect(x1 - 4, LM + 9, 2, 12);
+  } else if (!S?.track) { ctx.fillStyle = '#4c4a55'; ctx.fillText('No music yet: pick a song in Sound', X(0) + 6, LM + 19); }
+  (S?.sfx || []).forEach(x => { ctx.fillStyle = '#e8c37a'; ctx.beginPath(); const px = X(x.at);
+    ctx.moveTo(px, LM - 1); ctx.lineTo(px + 5, LM + 5); ctx.lineTo(px, LM + 11); ctx.lineTo(px - 5, LM + 5); ctx.fill(); });
+  (P?.notes || []).forEach(n => { ctx.fillStyle = '#e8c37a'; ctx.beginPath(); ctx.moveTo(X(n.t) - 4, 3); ctx.lineTo(X(n.t) + 4, 3); ctx.lineTo(X(n.t), 9); ctx.fill(); });
+  const px = X(recNow()); ctx.fillStyle = '#fff'; ctx.fillRect(px - 1, 10, 2, TLH - 12);
+  ctx.beginPath(); ctx.arc(px, 10, 4, 0, Math.PI * 2); ctx.fill();
 }
 tlwrap.addEventListener('scroll', () => draw(), {passive: true});
 let drag = null;
@@ -782,18 +963,60 @@ function hitEdge(x) {
     if (Math.abs(x - X(s.rec + s.out - s.in)) < 5) return {i, edge: 'out'}; }
   return null;
 }
-tl.addEventListener('mousemove', e => { if (!drag) tl.style.cursor = e.offsetY > 14 && e.offsetY < 62 && hitEdge(tlX(e)) ? 'ew-resize' : 'pointer'; });
+function edgeMode(x, x0, x1) { const w = x1 - x0, g = Math.min(7, w / 3); return x < x0 + g ? 'in' : x > x1 - g ? 'out' : 'move'; }
+function hitAny(x, y) {
+  if (y >= LT - 2 && y <= LT + 20) {
+    const TR = textRows();
+    for (let i = TX.length - 1; i >= 0; i--) { const t = TX[i], x0 = X(t.at), x1 = X(t.at + t.dur), ty = LT + TR.row[t.id] * TR.h;
+      if (x >= x0 - 3 && x <= x1 + 3 && (TR.n === 1 || (y >= ty - 1 && y <= ty + TR.h + 1))) return {kind: 'text', id: t.id, mode: edgeMode(x, x0, x1)}; }
+  } else if (y >= LV - 2 && y <= LV + 46) { const h = hitEdge(x); if (h) return {kind: 'clip', ...h}; }
+  else if (y >= LM - 3 && y <= LM + 32) {
+    const fx = (SND?.sound?.sfx || []).findIndex(f => Math.abs(x - X(f.at)) < 6);
+    if (fx >= 0 && y <= LM + 13) return {kind: 'fx', i: fx};
+    const m = musicSpan();
+    if (m && SND.sound.music !== false && x >= X(m.start) - 3 && x <= X(m.start + m.len) + 3) return {kind: 'music', mode: edgeMode(x, X(m.start), X(m.start + m.len))};
+  }
+  return null;
+}
+const CUR = {in: 'ew-resize', out: 'ew-resize', move: 'grab'};
+tl.addEventListener('mousemove', e => { if (drag) return; const h = hitAny(tlX(e), e.offsetY);
+  tl.style.cursor = !h ? 'pointer' : h.kind === 'clip' ? 'ew-resize' : h.kind === 'fx' ? 'grab' : CUR[h.mode]; });
 tl.addEventListener('mousedown', e => {
-  const h = e.offsetY > 14 && e.offsetY < 62 ? hitEdge(tlX(e)) : null;
-  if (h) { const s = seq[h.i]; drag = {...h, x: tlX(e), ci: s.ci, pi: s.pi, orig: [...rc.clips[s.ci].pieces[s.pi]], snap: JSON.stringify(rc.clips)}; }
-  else seekRec((tlX(e) - 20) / scale);
+  const x = tlX(e), h = hitAny(x, e.offsetY);
+  if (h?.kind !== 'text' && selText) { selText = null; if (panel === 'titles') renderTitles(); }
+  if (!h) { seekRec((x - 20) / scale); return; }
+  if (h.kind === 'clip') { const s = seq[h.i]; drag = {kind: 'clip', ...h, x, ci: s.ci, pi: s.pi, orig: [...rc.clips[s.ci].pieces[s.pi]], snap: JSON.stringify(rc.clips)}; }
+  else if (h.kind === 'text') { selText = h.id; drag = {kind: 'text', mode: h.mode, x, o: {...TX.find(t => t.id === h.id)}}; showPanel('titles'); }
+  else if (h.kind === 'music') drag = {kind: 'music', mode: h.mode, x, o: musicSpan()};
+  else drag = {kind: 'fx', i: h.i, x, o: SND.sound.sfx[h.i].at};
+  draw();
 });
+function snapT(t) { const now = recNow(); for (const s of [0, now, total]) if (Math.abs(X(t) - X(s)) < 6) return s; return t; }
 window.addEventListener('mousemove', e => { if (!drag) return;
   const dx = (e.clientX - tl.getBoundingClientRect().left + tlwrap.scrollLeft - drag.x) / scale;
-  setEdge(drag.ci, drag.pi, drag.edge, drag.edge === 'in' ? drag.orig[0] + dx : drag.orig[1] + dx);
-  rebuild(); draw(); });
-window.addEventListener('mouseup', () => { if (!drag) return;
-  undo.push(drag.snap); drag = null; rc.approved = false; rebuild(); if (panel === 'transcript') renderClips(); draw(); scheduleSave(); });
+  if (Math.abs(dx * scale) > 2) drag.moved = true;
+  if (!drag.moved) return;
+  if (drag.kind === 'clip') { setEdge(drag.ci, drag.pi, drag.edge, drag.edge === 'in' ? drag.orig[0] + dx : drag.orig[1] + dx); rebuild(); }
+  else if (drag.kind === 'text') { const t = TX.find(x => x.id === selText), o = drag.o; if (!t) return;
+    if (drag.mode === 'move') t.at = +Math.max(0, snapT(o.at + dx)).toFixed(2);
+    else if (drag.mode === 'in') { t.at = +Math.max(0, Math.min(snapT(o.at + dx), o.at + o.dur - 0.5)).toFixed(2); t.dur = +(o.at + o.dur - t.at).toFixed(2); }
+    else t.dur = +Math.max(0.5, snapT(o.at + o.dur + dx) - o.at).toFixed(2);
+    lastMo = null; }
+  else if (drag.kind === 'music') { const o = drag.o, S = SND.sound;
+    if (drag.mode === 'move') S.music_start = +Math.max(0, Math.min(snapT(o.start + dx), total - 0.5)).toFixed(2);
+    else if (drag.mode === 'in') { const d = Math.max(-Math.min(o.off, o.start), Math.min(snapT(o.start + dx) - o.start, o.len - 0.5));
+      S.music_start = +(o.start + d).toFixed(2); S.music_offset = +(o.off + d).toFixed(2); S.music_len = +(o.len - d).toFixed(2); }
+    else S.music_len = +Math.max(0.5, Math.min(snapT(o.start + o.len + dx) - o.start, o.td - o.off)).toFixed(2); }
+  else SND.sound.sfx[drag.i].at = +Math.max(0, Math.min(snapT(drag.o + dx), total)).toFixed(2);
+  draw(); });
+window.addEventListener('mouseup', e => { if (!drag) return; const d = drag; drag = null;
+  if (d.kind === 'clip') { if (!d.moved) return; undo.push(d.snap); rc.approved = false; rebuild(); if (panel === 'transcript') renderClips(); draw(); scheduleSave(); return; }
+  if (d.kind === 'text') { const t = TX.find(x => x.id === selText);
+    if (!d.moved) { if (t) seekRec(t.at + Math.min(1, t.dur / 2)); } else { saveTextsSoon(0); if (panel === 'titles') renderTitles(); } return; }
+  if (!d.moved) { seekRec((d.x - 20) / scale); return; }
+  if (d.kind === 'music') { const S = SND.sound; saveSound({music_start: S.music_start, music_offset: S.music_offset, music_len: S.music_len}).then(() => panel === 'sound' && renderSound()); }
+  else saveSound({sfx: SND.sound.sfx}).then(() => panel === 'sound' && renderSound());
+});
 function setEdge(ci, pi, edge, val) {
   const c = rc.clips[ci], p = c.pieces[pi], dur = media[c.media]?.duration || 1e9;
   const prev = c.pieces[pi - 1], next = c.pieces[pi + 1];
@@ -814,6 +1037,7 @@ $('#del').onclick = () => { const s = seq[cur]; if (!s) return; const at = s.rec
 $('#zoom').oninput = e => { scale = +e.target.value; rebuild(); draw(); };
 $('#play').onclick = togglePlay;
 $('#undo').onclick = doUndo;
+$('#addtitle').onclick = addTitle;
 function doUndo() { if (!undo.length) return; rc.clips = JSON.parse(undo.pop()); rc.approved = false; rebuild(); if (panel === 'transcript') renderClips(); draw(); scheduleSave(); }
 $('#approve').onclick = async () => {
   clearTimeout(saveTimer); await api(BASE + '/api/roughcut', rc); await api(BASE + '/api/approve', {});
@@ -830,7 +1054,8 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight') loadPiece(cur + 1);
   else if (e.key === 'ArrowLeft') loadPiece(v.currentTime - seq[cur].in > 0.5 ? cur : cur - 1);
   else if (e.key === 's' || e.key === 'S') $('#split').click();
-  else if (e.key === 'Delete' || e.key === 'Backspace') $('#del').click();
+  else if (e.key === 'Delete' || e.key === 'Backspace') { if (selText) removeTitle(selText); else $('#del').click(); }
+  else if ((e.key === 't' || e.key === 'T') && !e.metaKey && !e.ctrlKey) addTitle();
   else if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); doUndo(); }
 });
 window.addEventListener('resize', () => { rebuild(); draw(); });
