@@ -70,3 +70,24 @@ def test_final_export(project, kit):
     W, H = im.size
     r, g, b = im.getpixel((int(W * 0.9), int(H * 0.08)))
     assert r > 200 and 40 < g < 130 and b < 60
+
+
+def test_vertical_export_follows_subject(project, kit):
+    """9:16 export is 1080x1920-shaped and the crop follows the subject track."""
+    from studio import analyze
+    kits, k = kit
+    st = styles.project_style(project, kits)
+    edl = render.edit_list(project)
+    for p in edl:  # subject stands at the right edge of every shot
+        m = p["media"]
+        project.write_json(analyze.subjects_path(project, m["id"]),
+                           {"aspect": 1.78, "t": [0, 100], "x": [0.85, 0.85], "y": [0.4, 0.4]})
+    fr = analyze.framing(project, edl, "9:16")
+    assert fr and fr[0]["crop_w"] < 0.4 and fr[0]["keys"][0][1] > 0.8
+    out = render.render_final(project, dict(st, end_card=False),
+                              {"resolution": "720", "quality": "standard", "aspect": "9:16"},
+                              log=lambda *_: None)
+    wh = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                         "stream=width,height", "-of", "csv=p=0", str(out)],
+                        capture_output=True, text=True).stdout.strip()
+    assert wh == "720,1280"

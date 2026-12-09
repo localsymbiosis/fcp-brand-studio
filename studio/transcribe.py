@@ -2,6 +2,7 @@
 Apple Silicon when installed and requested)."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .project import Project
@@ -12,7 +13,7 @@ FILLER_PROMPT = "Umm, so, uh, let me think, like, hmm. Okay, well, uh, here's wh
 
 # Whisper invents words over music and silence. Only decode where a voice
 # activity detector hears speech, then drop segments it still isn't sure of.
-def speech_regions(wav: Path, pad: float = 0.25, merge_gap: float = 0.6,
+def speech_regions(wav: Path, pad: float = 0.6, merge_gap: float = 0.8,
                    max_chunk: float = 28.0) -> list[tuple[float, float]] | None:
     """Speech regions in seconds (silero VAD bundled with faster-whisper; no
     download). None when the detector isn't available."""
@@ -23,7 +24,7 @@ def speech_regions(wav: Path, pad: float = 0.25, merge_gap: float = 0.6,
     from .ingest import load_wav
     audio = load_wav(wav)
     dur = len(audio) / 16000
-    opts = VadOptions(threshold=0.5, min_speech_duration_ms=250, min_silence_duration_ms=400,
+    opts = VadOptions(threshold=0.35, min_speech_duration_ms=250, min_silence_duration_ms=400,
                       speech_pad_ms=0)
     ts = get_speech_timestamps(audio, opts)
     regions: list[list[float]] = []
@@ -36,6 +37,45 @@ def speech_regions(wav: Path, pad: float = 0.25, merge_gap: float = 0.6,
     return [(round(a, 3), round(b, 3)) for a, b in regions]
 
 
+def merge_regions(a: list, b: list, gap: float = 0.8) -> list[tuple[float, float]]:
+    out: list[list[float]] = []
+    for s, e in sorted([*a, *b]):
+        if out and s <= out[-1][1] + gap:
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    return [(round(s, 3), round(e, 3)) for s, e in out]
+
+
+def detect_speech(wav: Path) -> list[tuple[float, float]] | None:
+    """Speech regions. Music beds hide voices from the detector, so when Apple
+    voice isolation is available also listen to an isolated copy (only for
+    finding speech; transcribing the isolated audio is less accurate)."""
+    import subprocess
+    import tempfile
+    regions = speech_regions(wav)
+    if regions is None:
+        return None
+    try:
+        from . import analyze
+        if not analyze.capabilities().get("isolate"):
+            return regions
+        with tempfile.TemporaryDirectory() as td:
+            src, out = Path(td) / "in.wav", Path(td) / "voice.wav"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(wav), "-ac", "1", "-ar", "48000", str(src)],
+                           check=True, capture_output=True)
+            analyze.run_helper("isolate", str(src), str(out))
+            return merge_regions(regions, speech_regions(out) or [])
+    except Exception:  # noqa: BLE001 - isolation is a bonus
+        return regions
+
+
+HALLUCINATIONS = re.compile(
+    r"^\W*(thank you( (so much|very much))?( for watching)?|thanks for watching|you|bye|"
+    r"(please )?(like and )?subscribe.*|we'?ll see you (next time|soon)|see you next time|"
+    r"subtitles by.*|transcribed by.*|amara\.org.*|music|\[music\]|\(music\)|♪+)\W*$", re.I)
+
+
 def _prompt(vocab: str = "") -> str:
     """Keep disfluencies, and teach Whisper the project's own words (title,
     questions, brand) so it spells them right. Whisper reads ~200 tokens."""
@@ -44,6 +84,8 @@ def _prompt(vocab: str = "") -> str:
 
 
 def keep_segment(seg: dict) -> bool:
+    if HALLUCINATIONS.match(seg.get("text", "").strip()) and seg.get("no_speech_prob", 0) > 0.2:
+        return False
     if seg.get("no_speech_prob", 0) > 0.6 and seg.get("avg_logprob", 0) < -0.8:
         return False
     if seg.get("compression_ratio", 0) > 2.6:  # looping text, a classic hallucination
@@ -73,6 +115,8 @@ def _faster_whisper(wav: Path, model: str, language: str | None, progress=None,
     import os
     threads = 2 if os.environ.get("STUDIO_QUIET", "1") == "1" else 0
     wm = WhisperModel(model, device="auto", compute_type="int8", cpu_threads=threads)
+    if regions == []:
+        return {"language": language, "words": [], "segments": []}
     clip = [x for r in regions for x in r] if regions else "0"
     segs, info = wm.transcribe(str(wav), language=language, word_timestamps=True,
                                initial_prompt=_prompt(vocab), vad_filter=False,
@@ -95,6 +139,8 @@ def _mlx_whisper(wav: Path, model: str, language: str | None, progress=None,
     import mlx_whisper  # type: ignore
 
     repo = model if "/" in model else MLX_REPOS.get(model, f"mlx-community/whisper-{model}-mlx")
+    if regions == []:
+        return {"language": language, "words": [], "segments": []}
     clip = [x for r in regions for x in r] if regions else "0"
     out = mlx_whisper.transcribe(str(wav), path_or_hf_repo=repo, word_timestamps=True,
                                  language=language, initial_prompt=_prompt(vocab),
@@ -149,7 +195,7 @@ def transcribe(project: Project, model: str = "small", backend: str = "faster-wh
         if engine:
             return engine(wav)
         cb = (lambda f: progress((done_s + f * (m.get("duration") or 1)) / total)) if progress else None
-        regions = speech_regions(wav)
+        regions = detect_speech(wav)
         if regions == []:
             return {"language": language, "words": [], "segments": [], "no_speech": True}
         return BACKENDS[backend](wav, model, language, cb, regions=regions, vocab=vocab)

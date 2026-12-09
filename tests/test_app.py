@@ -24,7 +24,7 @@ def test_new_project_flow(footage, tmp_path, monkeypatch):
     shutil.copy(d / "zoom_A001.wav", shoot.parent)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(tr, "best_backend", lambda quiet=True: ("fake", "x"))
-    monkeypatch.setitem(tr.BACKENDS, "fake", lambda wav, m, l, cb=None: {
+    monkeypatch.setitem(tr.BACKENDS, "fake", lambda wav, m, l, cb=None, **kw: {
         "language": "en", "segments": [],
         "words": [dict(w, s=w["s"] + 1.25, e=w["e"] + 1.25) for w in words]})
     lib = Library(home / "Movies" / "Brand Studio Projects")

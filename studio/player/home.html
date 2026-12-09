@@ -68,6 +68,8 @@
   <div class="section-h"><div><div class="eyebrow">Brand kits</div><h2>Logos, colours, fonts and voice</h2></div><span class="spacer"></span>
     <a class="btn" href="/kits">Manage brand kits</a></div>
   <div id="kits"></div>
+  <div class="section-h"><div><div class="eyebrow">Music &amp; sound effects</div><h2>Epidemic Sound</h2></div></div>
+  <div id="music"></div>
 </main>
 <footer class="tag">EDIT SMARTER.<br>&nbsp;&nbsp;TELL BETTER STORIES.</footer>
 <main>
@@ -119,7 +121,8 @@ function card(p) {
   } else if (p.stats) {
     status = `<div class="row">${p.approved ? '<span class="chip ok">Approved</span>' : '<span class="chip lav">Ready for review</span>'}
       <span class="sub">${p.stats.enabled} clips · ${fmtMin(p.stats.cut_s)}</span></div>`;
-    actions = `<a class="btn primary" href="${href}">${p.approved ? 'Open edit' : 'Review rough cut'}</a>${p.approved ? `<a class="btn" href="${href}export">Export</a>` : ''}`;
+    actions = `<a class="btn primary" href="${href}">${p.approved ? 'Open edit' : 'Review rough cut'}</a>${p.approved ? `<a class="btn" href="${href}export">Export</a>` : ''}
+      <button class="ghost sm" onclick="redo('${esc(p.slug)}', this)" title="Transcribe again with the improved speech detection, then rebuild the rough cut (your edits to this cut are replaced)">Redo</button>`;
   } else {
     status = `<div class="sub">Not processed yet</div>`;
     actions = `<button class="primary" onclick="rerun('${esc(p.slug)}')">Start</button>`;
@@ -129,6 +132,24 @@ function card(p) {
     <button class="ghost sm" onclick="del('${esc(p.slug)}', this)" title="Delete this project (your original clips are kept)">Delete</button></div></div>`;
 }
 const fmtMin = s => s < 60 ? Math.round(s) + ' sec' : (s / 60).toFixed(1) + ' min';
+async function redo(slug, btn) {
+  if (!btn.dataset.sure) { btn.dataset.sure = 1; btn.textContent = 'Rebuild cut?'; btn.classList.remove('ghost'); setTimeout(() => { if (btn.isConnected) { delete btn.dataset.sure; btn.textContent = 'Redo'; btn.classList.add('ghost'); } }, 4000); return; }
+  await fetch('/api/projects/' + encodeURIComponent(slug) + '/run', {method:'POST', body: JSON.stringify({redo: true})}); setTimeout(refresh, 400); }
+async function renderMusic() {
+  let s; try { s = await api('/api/music/status'); } catch { return; }
+  const helper = s.helper || {};
+  $('#music').innerHTML = s.epidemic
+    ? `<div class="card" style="flex-direction:row;align-items:center;gap:14px"><span class="chip ok">Connected</span>
+        <div style="flex:1" class="sub">New projects get music matched to your creative direction, fitted to the length of the cut, with cuts timed to the beat. Change it any time in the Sound panel of the editor.</div>
+        <button class="ghost sm" id="esoff">Disconnect</button></div>`
+    : `<div class="card"><div class="sub" style="margin-bottom:10px">Connect your Epidemic Sound account once and obCINE will find music and sound effects for your edits. Make a key on your account page, then paste it here. It's kept in your Mac's Keychain.</div>
+        <div class="row" style="flex-wrap:nowrap;gap:8px"><a class="btn" href="${esc(s.key_link)}" target="_blank">Get your key ↗</a>
+        <input id="eskey" type="password" placeholder="Paste the key" style="flex:1"><button class="primary" id="eson">Connect</button></div><div class="sub" id="esmsg"></div></div>`;
+  if ($('#eson')) $('#eson').onclick = async () => { $('#esmsg').textContent = 'Checking…';
+    try { await api('/api/music/key', {key: $('#eskey').value}); toast('Epidemic Sound connected'); renderMusic(); } catch (e) { $('#esmsg').textContent = e.message; } };
+  if ($('#esoff')) $('#esoff').onclick = async () => { await api('/api/music/key', {key: ''}); renderMusic(); };
+}
+renderMusic();
 async function rerun(slug) { await fetch('/api/projects/' + encodeURIComponent(slug) + '/run', {method:'POST', body:'{}'}); setTimeout(refresh, 400); }
 async function stopJob(slug, btn) { btn.disabled = true; btn.textContent = 'Stopping…';
   await fetch('/api/projects/' + encodeURIComponent(slug) + '/stop', {method:'POST', body:'{}'}); setTimeout(refresh, 800); }
@@ -150,7 +171,7 @@ const STEPS = [
       <label class="f">What's it for and how should it feel?</label>
       <textarea id="f-dir" style="min-height:90px" placeholder="e.g. Testimonial video for our website. Warm and honest, calm pacing, like reference video A.">${esc(d.creative_direction)}</textarea>
       <label class="f">Where will it be posted?</label>
-      <div class="opts">${[['16:9','YouTube / website (wide)'],['9:16','Shorts / Reels / TikTok (vertical)'],['1:1','Square feed post']].map(([k,l]) =>
+      <div class="opts">${[['16:9','YouTube / website (wide)'],['9:16','Shorts / Reels / TikTok (vertical)'],['1:1','Square feed post'],['4:5','Instagram feed (portrait)']].map(([k,l]) =>
         `<div class="opt ${d.formats.includes(k)?'on':''}" data-fmt="${k}">${l}</div>`).join('')}</div>
       <label class="f">How long should the finished video be?</label>
       <div class="opts">${[[30,'30 sec'],[60,'1 min'],[90,'90 sec'],[120,'2 min'],[180,'3 min'],[300,'5 min'],[0,'No limit, just the good parts']].map(([k,l]) =>

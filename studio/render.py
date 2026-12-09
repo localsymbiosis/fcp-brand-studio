@@ -218,10 +218,27 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
     media_all = {m["id"]: m for m in project.read_json(project.media_index_path, [])}
     clips = {c["id"]: c for c in rc["clips"]}
     kit = style.get("kit_data")
-    H = RES.get(str(opts["resolution"]), 1080)
+    from . import analyze as an
+    short = RES.get(str(opts["resolution"]), 1080)
     src0 = edl[0]["media"]
-    aspect = (src0.get("width") or 16) / (src0.get("height") or 9)
-    W = int(round(H * aspect / 2) * 2)
+    aspect_name = opts.get("aspect") or "source"
+    if aspect_name in an.ASPECTS:
+        target = an.ASPECTS[aspect_name]
+    else:
+        target = (src0.get("width") or 16) / (src0.get("height") or 9)
+    if target >= 1:
+        H, W = short, int(round(short * target / 2) * 2)
+    else:
+        W, H = short, int(round(short / target / 2) * 2)
+    frames = an.framing(project, edl, aspect_name) if aspect_name in an.ASPECTS else []
+    from . import music as mu
+    sound = mu.load_sound(project)
+    use_mix = opts.get("audio", True) and opts.get("music", True) and bool(
+        (sound.get("track") and sound.get("music", True)) or sound.get("sfx")
+        or any(v != "original" for v in (sound.get("clip_audio") or {}).values()))
+    if not opts.get("music", True):
+        sound = dict(sound, track=None, sfx=[], whoosh=False)
+    dips = sound.get("transitions") == "dip"
     fps = min(60, round(src0.get("fps") or 30))
     grade = st.GRADES.get(style.get("grade_used") or "natural", st.GRADES["natural"])["ff"]
     total = edl[-1]["rec_out"]
@@ -240,8 +257,21 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
             part = tdp / f"p{i:05d}.mov"
             vf = [f"scale={W}:{H}:force_original_aspect_ratio=decrease",
                   f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2", f"fps={fps}", "format=yuv420p"]
+            src_aspect = (m.get("width") or 16) / (m.get("height") or 9)
+            if frames and frames[i]["crop_w"] < 0.999:
+                # reframe: a moving crop that keeps the subject in shot
+                cx = an.crop_expr(frames[i]["keys"], p["in"])
+                vf[:2] = [f"crop=w='2*trunc(ih*{target:.5f}/2)':h=ih:"
+                          f"x='max(0,min(iw-ow,({cx})*iw-ow/2))':y=0", f"scale={W}:{H}"]
+            elif aspect_name in an.ASPECTS and src_aspect < target * 0.999:
+                vf[:2] = [f"crop=w=iw:h='2*trunc(iw/{target:.5f}/2)':y='(ih-oh)*0.4'", f"scale={W}:{H}"]
             if grade:
                 vf.insert(2, grade)
+            if dips:  # quick dip through black where the camera/clip changes
+                if i > 0 and edl[i - 1]["media"]["id"] != m["id"]:
+                    vf.append("fade=t=in:st=0:d=0.12")
+                if i < len(edl) - 1 and edl[i + 1]["media"]["id"] != m["id"]:
+                    vf.append(f"fade=t=out:st={max(0, dur - 0.12):.3f}:d=0.12")
             cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{p['in']:.3f}", "-t", f"{dur:.3f}",
                    "-i", str(project.root / m["path"])]
             amap = "0:a:0?"
@@ -291,13 +321,17 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
                 fontsdir = ":fontsdir=fonts"
             filters.append(f"{chain}ass=subs.ass{fontsdir}[v2]")
             chain = "[v2]"
+        if use_mix:
+            mix = mu.build_mix(project, edl, rc, sound, tdp / "mix.wav", tail=end_s, final=True, log=log)
+            inputs += ["-i", str(mix)]
         cmd = ["ffmpeg", "-y", "-v", "error", *inputs]
         if filters:
             cmd += ["-filter_complex", ";".join(filters), "-map", chain]
         else:
             cmd += ["-map", "0:v"]
         if opts.get("audio", True):
-            cmd += ["-map", "0:a?", "-c:a", "aac" if ext == "mp4" else "pcm_s16le", "-b:a", "256k"]
+            a_idx = inputs.count("-i") - 1 if use_mix else 0
+            cmd += ["-map", f"{a_idx}:a?", "-c:a", "aac" if ext == "mp4" else "pcm_s16le", "-b:a", "256k"]
         cmd += _video_encoder(opts["format"], H, opts["quality"])
         if ext == "mp4":
             cmd += ["-movflags", "+faststart"]

@@ -272,10 +272,13 @@ def build_ass(edl: list[dict], clips: dict, questions: list[dict], style: dict,
     cap = kit["captions"]
     body = (kit["fonts"].get("body") or {}).get("family") or "Helvetica Neue"
     head = (kit["fonts"].get("heading") or {}).get("family") or body
-    size = round(height * cap.get("size", 5.2) / 100)
+    unit = min(width, height)  # sizes follow the short side so vertical edits aren't oversized
+    tall = height > width * 1.2
+    size = round(unit * cap.get("size", 5.2) / 100 * (1.15 if tall else 1))
     box = cap.get("style", "box") == "box"
     align = {"bottom": 2, "middle": 5, "top": 8}.get(cap.get("position", "bottom"), 2)
-    margin_v = round(height * (0.08 if align != 5 else 0))
+    # Reels/Shorts cover the bottom fifth with buttons and text: sit captions above that
+    margin_v = round(height * ((0.22 if tall else 0.08) if align != 5 else 0))
     styles = [
         # Name, Font, Size, Primary, Secondary, Outline, Back, Bold, Italic, U, S, ScX, ScY, Sp, Ang,
         # BorderStyle, Outline, Shadow, Align, ML, MR, MV, Enc
@@ -283,15 +286,15 @@ def build_ass(edl: list[dict], clips: dict, questions: list[dict], style: dict,
         f"{_ass_color('#000000', 0x40)},{_ass_color(col['background'], 0x50)},-1,0,0,0,100,100,0,0,"
         f"{4 if box else 1},{round(size * 0.22) if box else max(2, size // 14)},0,{align},"
         f"{width // 10},{width // 10},{margin_v},1",
-        f"Style: Title,{head},{round(height * 0.042)},{_ass_color(col['text'])},{_ass_color(col['text'])},"
+        f"Style: Title,{head},{round(unit * 0.042 * (1.2 if tall else 1))},{_ass_color(col['text'])},{_ass_color(col['text'])},"
         f"{_ass_color(col['primary'])},{_ass_color(col['secondary'], 0x30)},-1,0,0,0,100,100,1,0,"
-        f"3,{round(height * 0.018)},0,1,{round(width * 0.06)},{width // 10},"
-        f"{round(height * (0.24 if align == 2 else 0.1))},1",
+        f"3,{round(unit * 0.018)},0,1,{round(width * 0.06)},{width // 10},"
+        f"{round(height * ((0.36 if tall else 0.24) if align == 2 else (0.14 if tall else 0.1)))},1",
     ]
     events = []
     if style.get("captions"):
         hl = _ass_color(col["accent"])
-        for ln in caption_lines(edl, clips):
+        for ln in caption_lines(edl, clips, max_words=4 if tall else 7):
             if cap.get("highlight"):
                 # karaoke-style: the spoken word lights up in the accent colour
                 parts = []

@@ -20,13 +20,31 @@
   .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 16px 16px 0; gap: 10px; }
   .viewer { flex: 1; min-height: 0; position: relative; border-radius: 14px; overflow: hidden; background: #000;
     border: 1px solid var(--line); box-shadow: var(--shadow); container-type: size; }
-  .viewer video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
-  .stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
+  .stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); overflow: hidden; background: #000;
     width: min(100cqw, calc(100cqh * var(--ar, 1.7778))); height: min(100cqh, calc(100cqw / var(--ar, 1.7778))); container-type: size; }
+  .stage video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: fill; background: #000; }
+  .stage > :not(video) { pointer-events: none; }
+  .viewer.tall { background: #0b0b0d; }
+  .aspect { display: flex; gap: 4px; }
+  .aspect button { padding: 4px 10px; font-size: 12px; }
+  .aspect button.on { border-color: var(--lav); color: var(--text); background: rgba(179,172,217,.13); }
+  .stag { display: inline-block; font-size: 10.5px; color: #c9b98a; background: rgba(232,195,122,.1); border: 1px solid rgba(232,195,122,.25);
+    border-radius: 6px; padding: 0 5px; margin: 0 3px; cursor: pointer; }
+  .track { display: flex; gap: 10px; align-items: center; padding: 10px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.03); margin: 6px 0; }
+  .track img { width: 44px; height: 44px; border-radius: 7px; object-fit: cover; background: #222; }
+  .track .tt { flex: 1; min-width: 0; font-size: 13px; } .track .tt small { display: block; color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track button { padding: 4px 9px; font-size: 12px; }
+  .track.on { border-color: rgba(179,172,217,.6); }
+  .seg3 { display: flex; gap: 3px; } .seg3 button { padding: 2px 8px; font-size: 11px; } .seg3 button.on { border-color: var(--lav); color: var(--text); background: rgba(179,172,217,.13); }
+  .seg3 button:disabled { opacity: .35; }
+  .crow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .crow span.n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ideas { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; } .ideas .chip { cursor: pointer; }
+  .sl { display: flex; align-items: center; gap: 10px; font-size: 12.5px; margin: 6px 0; } .sl input { flex: 1; } .sl b { min-width: 52px; text-align: right; font-weight: 500; color: var(--dim); }
   .ov-logo { position: absolute; width: 11%; opacity: .85; display: none; }
-  .ov-title { position: absolute; left: 6%; bottom: 24%; padding: .5em 1em; border-left: .3em solid; font-size: 4.2cqh; display: none;
+  .ov-title { position: absolute; left: 6%; bottom: 24%; padding: .5em 1em; border-left: .3em solid; font-size: 4.2cqmin; display: none;
     max-width: 70%; line-height: 1.25; animation: fadein .25s; }
-  .ov-cap { position: absolute; left: 10%; right: 10%; bottom: 8%; text-align: center; font-size: 5.2cqh; line-height: 1.55; }
+  .ov-cap { position: absolute; left: 10%; right: 10%; bottom: 8%; text-align: center; font-size: 5.2cqmin; line-height: 1.55; }
   .ov-cap span.line { padding: .08em .35em; border-radius: .2em; font-weight: 700; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   @keyframes fadein { from { opacity: 0; } }
   .transport { display: flex; align-items: center; gap: 12px; padding: 2px 4px 8px; }
@@ -80,18 +98,19 @@
   <nav class="rail">
     <button data-panel="transcript" class="on"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h10"/></svg>Transcript</button>
     <button data-panel="brand"><svg viewBox="0 0 24 24"><path d="M12 3l8 5v8l-8 5-8-5V8z"/><path d="M10 9l5 3-5 3z"/></svg>Brand</button>
+    <button data-panel="sound"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Sound</button>
     <button data-panel="notes"><svg viewBox="0 0 24 24"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4"/></svg>Notes</button>
   </nav>
   <section class="center">
     <div class="viewer" id="viewer">
-      <video id="v" playsinline preload="auto"></video>
-      <div class="stage" id="stage"><img class="ov-logo" id="ov-logo" alt=""><div class="ov-title" id="ov-title"></div><div class="ov-cap" id="ov-cap"></div></div>
+      <div class="stage" id="stage"><video id="v" playsinline preload="auto"></video><img class="ov-logo" id="ov-logo" alt=""><div class="ov-title" id="ov-title"></div><div class="ov-cap" id="ov-cap"></div></div>
     </div>
     <div class="transport">
       <button class="play primary" id="play" title="Play / pause (space)">▶</button>
       <span class="tc" id="tc">0:00.0 / 0:00.0</span>
       <div class="scrub" id="scrub"><i id="scrubfill"></i></div>
       <span class="dim" id="stats" style="font-size:12.5px"></span>
+      <div class="aspect" id="aspect"></div>
     </div>
   </section>
   <aside><div class="ph" id="ph"></div><div class="pb" id="pb"></div></aside>
@@ -122,6 +141,11 @@ const v = $('#v');
 let P = null, rc = null, media = {}, seq = [], total = 0, cur = 0, playing = false, curMedia = null;
 let undo = [], saveTimer = null, peaks = {}, scale = 20, panel = 'transcript';
 let STYLE = null, GRADES = {}, KITS = [], OV = {captions: [], titles: []};
+let ASPECT = 'source', FR = [], SND = null, srcAR = 16 / 9, mixOn = false, mixState = '', mixTimer = null;
+const ARS = {'16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:5': 0.8};
+const mixAudio = new Audio(); mixAudio.preload = 'auto';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitJob(id) { for (;;) { const j = await api(BASE + '/api/job/' + id); if (j.status !== 'running') return j; await sleep(700); } }
 const QCOL = ['#b3acd9','#8fb8de','#9ccf9c','#d6a2c4','#e3a77a','#7fc3c0','#d9c27a','#a99be0','#c4b5d9','#9fc6cf'];
 const fmt = t => { t = Math.max(0, t); const m = Math.floor(t/60); return m + ':' + (t%60).toFixed(1).padStart(4,'0'); };
 
@@ -134,6 +158,10 @@ async function load() {
   await Promise.all([...new Set(rc.clips.map(c => c.media))].map(async id => {
     try { peaks[id] = await api(BASE + '/api/peaks/' + id); } catch { } }));
   await loadStyle();
+  try { SND = await api(BASE + '/api/sound'); } catch { SND = null; }
+  const fm = (SND?.formats || []).filter(f => ARS[f] && f !== '16:9');
+  if (fm.length) ASPECT = fm[0];
+  renderAspect(); await loadFraming();
   rebuild(); showPanel('transcript'); draw(); refreshOverlays();
   if (seq.length) await loadPiece(0, seq[0].in);
 }
@@ -163,7 +191,7 @@ function change(fn) {
 function scheduleSave() {
   $('#save').textContent = 'Unsaved'; clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    try { await api(BASE + '/api/roughcut', rc); $('#save').textContent = 'Saved'; refreshOverlays(); }
+    try { await api(BASE + '/api/roughcut', rc); $('#save').textContent = 'Saved'; refreshOverlays(); loadFraming(); mixChanged(); }
     catch { $('#save').textContent = 'Save failed'; } }, 600);
 }
 
@@ -172,7 +200,38 @@ async function setMedia(id) {
   if (curMedia === id) return;
   curMedia = id; v.src = BASE + '/media/' + id;
   await new Promise(r => v.addEventListener('loadedmetadata', r, {once: true}));
-  $('#stage').style.setProperty('--ar', (v.videoWidth / v.videoHeight) || 1.7778);
+  srcAR = (v.videoWidth / v.videoHeight) || 1.7778; layoutVideo();
+}
+// --- aspect / reframing preview ---------------------------------------------
+function renderAspect() {
+  const f = (SND?.formats || []).filter(x => ARS[x] && x !== '16:9');
+  const opts = ['source', ...new Set([...f, '9:16'])];
+  $('#aspect').innerHTML = opts.map(a => `<button class="${a === ASPECT ? 'on' : ''}" data-ar="${a}" title="${a === 'source' ? 'Original shape' : a === '9:16' ? 'Vertical: Reels, Shorts, TikTok' : a}">${a === 'source' ? 'Original' : a}</button>`).join('');
+  $$('#aspect button').forEach(b => b.onclick = async () => { ASPECT = b.dataset.ar; renderAspect(); await loadFraming(); layoutVideo(); applyLook(); });
+}
+async function loadFraming() {
+  if (ASPECT === 'source') { FR = []; return; }
+  try { FR = await api(BASE + '/api/framing/' + ASPECT.replace(':', 'x')); } catch { FR = []; }
+}
+function targetAR() { return ASPECT === 'source' ? srcAR : ARS[ASPECT]; }
+function layoutVideo() {
+  const t = targetAR(); $('#stage').style.setProperty('--ar', t);
+  $('#viewer').classList.toggle('tall', t < 1);
+  v.style.top = '0'; v.style.left = '0'; v.style.width = '100%'; v.style.height = '100%';
+  if (t < srcAR - 0.01) { v.style.width = (srcAR / t * 100) + '%'; frameVideo(); }
+  else if (t > srcAR + 0.01) { const h = t / srcAR * 100; v.style.height = h + '%'; v.style.top = (-(h - 100) * 0.4) + '%'; }
+}
+function cropCentre(mid, t) {
+  const f = FR.find(x => x.media === mid && t >= x.in - 0.05 && t <= x.out + 0.05);
+  if (!f || !f.keys.length) return 0.5;
+  const k = f.keys; if (t <= k[0][0]) return k[0][1];
+  for (let i = 1; i < k.length; i++) if (t <= k[i][0]) { const [ta, ca] = k[i - 1], [tb, cb] = k[i]; return ca + (cb - ca) * (t - ta) / Math.max(1e-3, tb - ta); }
+  return k[k.length - 1][1];
+}
+function frameVideo() {
+  const t = targetAR(); if (!(t < srcAR - 0.01)) return;
+  const k = srcAR / t, s = seq[cur]; const cx = s ? cropCentre(s.media, v.currentTime) : 0.5;
+  v.style.left = (Math.max(-(k - 1), Math.min(0, 0.5 - cx * k)) * 100) + '%';
 }
 async function loadPiece(i, srcT) {
   if (!seq.length) return;
@@ -197,6 +256,7 @@ function seekSrc(ci, srcT) {
 function togglePlay() {
   playing = !playing; $('#play').textContent = playing ? '❚❚' : '▶';
   if (playing) { if (recNow() >= total - 0.05) seekRec(0); v.play(); } else v.pause();
+  if (mixOn) { if (playing) { mixAudio.currentTime = recNow(); mixAudio.play().catch(() => {}); } else mixAudio.pause(); }
 }
 let advancing = false;
 async function tick() {
@@ -213,7 +273,7 @@ async function tick() {
   const t = recNow();
   $('#tc').textContent = fmt(t) + ' / ' + fmt(total);
   $('#scrubfill').style.width = (total ? t / total * 100 : 0) + '%';
-  highlight(); overlays(t); draw();
+  highlight(); overlays(t); draw(); frameVideo(); syncMix(t);
   requestAnimationFrame(tick);
 }
 $('#scrub').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); seekRec((e.clientX - r.left) / r.width * total); };
@@ -234,8 +294,10 @@ function applyLook() {
   T.style.fontFamily = kitFont(k, 'heading');
   T.style.bottom = (k?.captions?.position || 'bottom') === 'bottom' ? '24%' : '10%';
   const C = $('#ov-cap'), cap = k?.captions || {style: 'box', position: 'bottom', size: 5.2, highlight: true};
-  C.style.fontFamily = kitFont(k, 'body'); C.style.fontSize = (cap.size || 5.2) + 'cqh';
-  C.style.bottom = cap.position === 'top' ? 'auto' : cap.position === 'middle' ? '42%' : '8%'; C.style.top = cap.position === 'top' ? '8%' : 'auto';
+  const tall = targetAR() < 0.83;
+  C.style.fontFamily = kitFont(k, 'body'); C.style.fontSize = ((cap.size || 5.2) * (tall ? 1.15 : 1)) + 'cqmin';
+  C.style.bottom = cap.position === 'top' ? 'auto' : cap.position === 'middle' ? '42%' : (tall ? '22%' : '8%'); C.style.top = cap.position === 'top' ? (tall ? '14%' : '8%') : 'auto';
+  T.style.fontSize = (4.2 * (tall ? 1.2 : 1)) + 'cqmin'; T.style.bottom = (k?.captions?.position || 'bottom') === 'bottom' ? (tall ? '36%' : '24%') : (tall ? '14%' : '10%');
   C.dataset.box = cap.style === 'box' ? 1 : ''; C.dataset.upper = cap.uppercase ? 1 : ''; C.dataset.hl = cap.highlight ? 1 : '';
   C._c = c; lastCap = null;
 }
@@ -266,6 +328,7 @@ function showPanel(name) {
     $('#ph').innerHTML = `<h2>Transcript</h2><p class="help">Click a word to cut or restore it · Shift-click to jump there · Tick a clip to include it</p>`;
     renderClips();
   } else if (name === 'brand') renderBrand();
+  else if (name === 'sound') renderSound();
   else renderNotes();
 }
 function inPieces(c, w) { const mid = (w.s + w.e) / 2; return c.pieces.some(p => mid >= p[0] && mid <= p[1]); }
@@ -287,7 +350,13 @@ function renderClips() {
       <span>${fmt(dur)}</span>${tag}${objs}<span class="grow"></span>
       <button class="ghost" data-mv="-1" title="Move up">▲</button><button class="ghost" data-mv="1" title="Move down">▼</button></div><div class="words"></div>`;
     const wbox = el.querySelector('.words');
+    const evs = (SND?.events?.[c.media]?.events || []).filter(e => e.e > c.start && e.s < c.end);
+    let ei = 0;
+    const tagsUntil = t => { while (ei < evs.length && evs[ei].s <= t) { const e = evs[ei++];
+      const g = document.createElement('span'); g.className = 'stag'; g.textContent = e.label; g.title = `Sound heard at ${fmt(e.s)} (${Math.round(e.conf * 100)}% sure). Click to jump.`;
+      g.onclick = ev => { ev.stopPropagation(); seekSrc(ci, e.s); }; wbox.appendChild(g); } };
     c.words.forEach((w, wi) => {
+      tagsUntil(w.s);
       if (wi && w.s - c.words[wi-1].e > 0.6) { const g = document.createElement('span'); g.className = 'gap'; g.textContent = `⋯${(w.s - c.words[wi-1].e).toFixed(1)}s `; wbox.appendChild(g); }
       const sp = document.createElement('span');
       sp.className = 'w' + (inPieces(c, w) ? '' : ' cut') + (w.filler ? ' filler' : '');
@@ -295,6 +364,7 @@ function renderClips() {
       if (w.filler) sp.title = 'filler: ' + w.filler;
       wbox.appendChild(sp); wbox.appendChild(document.createTextNode(' '));
     });
+    tagsUntil(c.end);
     el.querySelector('input').onchange = e => change(() => c.enabled = e.target.checked);
     el.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => change(() => {
       const j = ci + +b.dataset.mv; if (j < 0 || j >= rc.clips.length) return;
@@ -358,6 +428,140 @@ function renderBrand() {
 async function setStyle(p) {
   const r = await api(BASE + '/api/style', p); STYLE = r.style; applyKitFonts(STYLE.kit_data); applyLook(); renderBrand();
 }
+// --- sound: music, clip audio, effects ------------------------------------------
+const preview = new Audio();
+function playPreview(url, btn) {
+  if (preview.src === url && !preview.paused) { preview.pause(); btn.textContent = '▶'; return; }
+  $$('[data-prev]').forEach(b => b.textContent = '▶'); preview.src = url; preview.play(); btn.textContent = '❚❚';
+  preview.onended = () => btn.textContent = '▶';
+}
+async function reloadSound() { SND = await api(BASE + '/api/sound'); if (panel === 'sound') renderSound(); draw(); }
+async function saveSound(p) { const r = await api(BASE + '/api/sound', p); SND.sound = r.sound; mixChanged(); }
+function trackRow(t, on) {
+  return `<div class="track ${on ? 'on' : ''}">${t.cover ? `<img src="${esc(t.cover)}" alt="">` : '<img alt="">'}
+    <div class="tt">${esc(t.title)}<small>${esc(t.artist || '')}${t.bpm ? ' · ' + t.bpm + ' bpm' : ''}${t.duration ? ' · ' + fmt(t.duration).replace(/\.\d$/, '') : ''}${t.tags?.length ? ' · ' + esc(t.tags.slice(0, 3).join(', ')) : ''}</small></div>
+    ${t.preview ? `<button class="ghost" data-prev="${esc(t.preview)}" title="Listen">▶</button>` : ''}
+    ${on ? '<span class="chip lav">in use</span>' : `<button data-use="${esc(t.id)}">Use</button>`}</div>`;
+}
+function renderSound() {
+  $('#ph').innerHTML = `<h2>Sound</h2><p class="help">Music and sound effects from Epidemic Sound, timed to your cut. Your clips' own audio can stay, keep only the voices, or be muted.</p>`;
+  const S = SND?.sound || {}, box = $('#pb');
+  if (!SND) { box.innerHTML = '<p class="faint">Sound settings are unavailable.</p>'; return; }
+  if (!SND.epidemic) {
+    box.innerHTML = `<div class="card" style="padding:14px">
+      <b>Connect Epidemic Sound</b>
+      <p class="help" style="margin:6px 0 10px">One time only. Make a key on your Epidemic Sound account page and paste it here. It stays in your Mac's Keychain and is only ever sent to Epidemic Sound.</p>
+      <a class="btn ghost" href="${esc(SND.key_link)}" target="_blank">1. Get your key ↗</a>
+      <input id="eskey" type="password" placeholder="2. Paste the key here" style="margin:10px 0 8px">
+      <button class="primary" id="esgo">Connect</button> <span id="esmsg" class="help"></span></div>`;
+    $('#esgo').onclick = async () => {
+      $('#esmsg').textContent = 'Checking…';
+      try { await api('/api/music/key', {key: $('#eskey').value}); toast('Epidemic Sound connected'); await reloadSound(); searchMusic(); }
+      catch (e) { $('#esmsg').textContent = e.message || 'That key did not work.'; } };
+    return;
+  }
+  const t = S.track, voiceOK = !!SND.caps?.isolate;
+  const clips = rc.clips.filter(c => c.enabled);
+  box.innerHTML = `
+    <label class="f">Music</label>
+    ${t ? trackRow(t, true) + `<p class="help">${t.fitted ? 'Edited by Epidemic Sound to fit your cut, with a natural ending.' : 'Full-length track; it fades out at the end.'}</p>` : '<p class="faint">No music yet.</p>'}
+    <div class="trow"><span>Hear the mix while playing</span><span class="toggle ${mixOn ? 'on' : ''}" id="mixon"></span></div>
+    <span class="help" id="mixmsg">${mixState}</span>
+    ${t ? `<div class="sl">Music level<input type="range" min="-30" max="-4" step="1" value="${S.music_db}" id="mdb"><b>${S.music_db} dB</b></div>
+    <div class="sl">Under speech<input type="range" min="-24" max="0" step="1" value="${S.duck_db}" id="ddb"><b>${S.duck_db} dB</b></div>
+    <button id="snap" title="Moves each cut a fraction of a second so it lands on the beat, without clipping words">♩ Snap cuts to the beat</button>` : ''}
+    <div style="display:flex;gap:6px;margin:14px 0 4px"><input id="mq" type="text" value="${esc(S.query || SND.query || '')}" placeholder="Describe the music"><button id="mgo">Search</button></div>
+    <div id="mres">${(S.suggestions || []).filter(x => !t || x.id !== t.id).map(x => trackRow(x, false)).join('')}</div>
+
+    <label class="f" style="margin-top:20px">Transitions</label>
+    <div class="trow"><span>Between shots</span><span class="seg3" id="trans"><button data-v="cut" class="${S.transitions !== 'dip' ? 'on' : ''}">Hard cut</button><button data-v="dip" class="${S.transitions === 'dip' ? 'on' : ''}">Quick dip</button></span></div>
+    <div class="trow"><span>Whoosh at each new question</span><span class="toggle ${S.whoosh ? 'on' : ''}" id="whoosh"></span></div>
+
+    <label class="f" style="margin-top:20px">Clip audio</label>
+    <p class="help">Auto keeps people talking and mutes shots with no speech${voiceOK ? '. Voice only removes the old music under someone talking.' : '.'}</p>
+    ${clips.map(c => { const m = (S.clip_audio || {})[c.id] || ''; const auto = SND.modes?.[c.id] || 'original';
+      const name = (c.words.find(w => !w.filler)?.w ? c.words.filter(w => !w.filler).slice(0, 6).map(w => w.w).join(' ') + '…' : (media[c.media]?.path || '').split('/').pop());
+      return `<div class="crow"><span class="n" title="${esc(name)}">${esc(name)}</span><span class="seg3" data-clip="${esc(c.id)}">
+        ${[['', 'Auto'], ['original', 'Keep'], ['voice', 'Voice'], ['mute', 'Mute']].map(([k, l]) =>
+          `<button data-v="${k}" class="${m === k ? 'on' : ''}" ${k === 'voice' && !voiceOK ? 'disabled title="Needs Apple voice isolation"' : ''} ${k === '' ? `title="Now: ${auto}"` : ''}>${l}</button>`).join('')}</span></div>`; }).join('')}
+
+    <label class="f" style="margin-top:20px">Sound effects</label>
+    <div class="ideas">${(SND.sfx_ideas || []).map(i => `<span class="chip" data-idea="${esc(i)}">${esc(i)}</span>`).join('')}</div>
+    <div style="display:flex;gap:6px"><input id="fq" type="text" placeholder="Search sound effects"><button id="fgo">Search</button></div>
+    <div id="fres"></div>
+    ${(S.sfx || []).length ? `<p class="help" style="margin-top:10px">In the edit:</p>` + S.sfx.map((x, i) => `<div class="crow"><span class="t" style="color:var(--lav-hi);cursor:pointer" data-at="${x.at}">${fmt(x.at)}</span><span class="n">${esc(x.title)}</span>
+      <input type="range" min="-24" max="0" value="${x.db}" data-fxdb="${i}" style="width:80px"><button class="ghost" data-rmfx="${i}" title="Remove">✕</button></div>`).join('') : ''}`;
+  $$('#pb [data-prev]').forEach(b => b.onclick = () => playPreview(b.dataset.prev, b));
+  $$('#pb [data-use]').forEach(b => b.onclick = () => useTrack(b.dataset.use, b));
+  $('#mgo').onclick = () => searchMusic($('#mq').value);
+  $('#mq').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') searchMusic($('#mq').value); };
+  $('#mixon').onclick = () => setMix(!mixOn);
+  if (t) {
+    $('#mdb').oninput = e => e.target.nextElementSibling.textContent = e.target.value + ' dB';
+    $('#ddb').oninput = e => e.target.nextElementSibling.textContent = e.target.value + ' dB';
+    $('#mdb').onchange = e => saveSound({music_db: +e.target.value});
+    $('#ddb').onchange = e => saveSound({duck_db: +e.target.value});
+    $('#snap').onclick = async () => { const r = await api(BASE + '/api/sound/snap', {});
+      undo.push(JSON.stringify(rc.clips)); rc = r.roughcut; rebuild(); draw(); refreshOverlays(); loadFraming(); mixChanged();
+      toast(r.moved ? `${r.moved} cuts now land on the beat` : 'Cuts were already on the beat (or too close to words to move)'); };
+  }
+  $$('#trans button').forEach(b => b.onclick = async () => { await saveSound({transitions: b.dataset.v}); renderSound(); });
+  $('#whoosh').onclick = async e => { const on = !e.target.classList.contains('on'); e.target.classList.toggle('on', on);
+    const j = await waitJob((await api(BASE + '/api/sound/whoosh', {on})).job);
+    if (j.status === 'error') toast(j.error); await reloadSound(); mixChanged(); };
+  $$('[data-clip] button').forEach(b => b.onclick = async () => {
+    const ca = {...(SND.sound.clip_audio || {})}, id = b.parentElement.dataset.clip;
+    if (b.dataset.v) ca[id] = b.dataset.v; else delete ca[id];
+    await saveSound({clip_audio: ca}); await reloadSound(); });
+  $$('[data-idea]').forEach(c => c.onclick = () => { $('#fq').value = c.dataset.idea; searchFx(); });
+  $('#fgo').onclick = searchFx;
+  $('#fq').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') searchFx(); };
+  $$('[data-rmfx]').forEach(b => b.onclick = async () => { const fx = [...SND.sound.sfx]; fx.splice(+b.dataset.rmfx, 1); await saveSound({sfx: fx}); renderSound(); draw(); });
+  $$('[data-fxdb]').forEach(r => r.onchange = async () => { const fx = [...SND.sound.sfx]; fx[+r.dataset.fxdb] = {...fx[+r.dataset.fxdb], db: +r.value}; await saveSound({sfx: fx}); });
+  $$('[data-at]').forEach(x => x.onclick = () => seekRec(+x.dataset.at));
+}
+async function searchMusic(term) {
+  const box = $('#mres'); if (box) box.innerHTML = '<p class="faint">Searching Epidemic Sound…</p>';
+  try { await api(BASE + '/api/sound/search', {term: term || '', kind: 'music'}); await reloadSound(); }
+  catch (e) { if (box) box.innerHTML = `<p class="faint">${esc(e.message || 'Search failed')}</p>`; }
+}
+async function useTrack(id, btn) {
+  const tr = [...(SND.sound.suggestions || [])].find(x => x.id === id); if (!tr) return;
+  btn.disabled = true; btn.textContent = 'Fitting…';
+  const j = await waitJob((await api(BASE + '/api/sound/use', {track: tr})).job);
+  if (j.status === 'error') { toast(j.error); btn.disabled = false; btn.textContent = 'Use'; return; }
+  toast(`Using “${tr.title}”. Snap the cuts to its beat if you like.`); await reloadSound(); setMix(true);
+}
+async function searchFx() {
+  const q = $('#fq').value.trim(); if (!q) return; $('#fres').innerHTML = '<p class="faint">Searching…</p>';
+  try { const r = await api(BASE + '/api/sound/search', {term: q, kind: 'sfx'});
+    $('#fres').innerHTML = r.results.map(x => `<div class="crow"><button class="ghost" data-prev="${esc(x.preview)}">▶</button><span class="n">${esc(x.title)} <span class="faint">${x.duration}s</span></span><button data-addfx='${esc(JSON.stringify(x))}'>Add at playhead</button></div>`).join('') || '<p class="faint">Nothing found.</p>';
+    $$('#fres [data-prev]').forEach(b => b.onclick = () => playPreview(b.dataset.prev, b));
+    $$('#fres [data-addfx]').forEach(b => b.onclick = async () => { b.disabled = true; b.textContent = 'Adding…';
+      const j = await waitJob((await api(BASE + '/api/sound/sfx', {sfx: JSON.parse(b.dataset.addfx), at: recNow()})).job);
+      if (j.status === 'error') { toast(j.error); b.disabled = false; b.textContent = 'Add at playhead'; return; }
+      await reloadSound(); mixChanged(); toast('Sound effect added'); });
+  } catch (e) { $('#fres').innerHTML = `<p class="faint">${esc(e.message || 'Search failed')}</p>`; }
+}
+function setMix(on) {
+  mixOn = on; v.muted = on; const t = $('#mixon'); if (t) t.classList.toggle('on', on);
+  if (on) { if (mixState !== 'ready') buildMix(); else if (playing) { mixAudio.currentTime = recNow(); mixAudio.play().catch(() => {}); } }
+  else mixAudio.pause();
+}
+function mixChanged() { mixState = 'stale'; if (mixOn) { clearTimeout(mixTimer); mixTimer = setTimeout(buildMix, 900); } }
+async function buildMix() {
+  mixState = 'Updating the mix…'; if ($('#mixmsg')) $('#mixmsg').textContent = mixState;
+  try { const j = await waitJob((await api(BASE + '/api/sound/mix', {})).job);
+    if (j.status === 'error') throw new Error(j.error);
+    mixAudio.src = BASE + '/' + j.url; mixState = 'ready'; if ($('#mixmsg')) $('#mixmsg').textContent = '';
+    if (playing && mixOn) { mixAudio.currentTime = recNow(); mixAudio.play().catch(() => {}); }
+  } catch (e) { mixState = 'Mix failed: ' + (e.message || ''); if ($('#mixmsg')) $('#mixmsg').textContent = mixState; }
+}
+function syncMix(t) {
+  if (!mixOn || mixState !== 'ready' || !playing) return;
+  if (mixAudio.paused) mixAudio.play().catch(() => {});
+  if (Math.abs(mixAudio.currentTime - t) > 0.2) mixAudio.currentTime = t;
+}
 function renderNotes() {
   const ns = (P.notes || []).filter(n => n.stage === 'rough_cut' || n.stage === 'edit');
   $('#ph').innerHTML = `<h2>Notes</h2><p class="help">Notes at a moment in the edit. Tell Claude when you've left notes and it will make the changes.</p>`;
@@ -402,6 +606,15 @@ function draw() {
     if (s.ci !== lastCi) { ctx.fillStyle = qColor(c.question_id); ctx.fillRect(x0, 104, Math.min(w, 40), 2);
       ctx.fillStyle = '#8e8c98'; ctx.fillText((c.question_id || '·') + (c.kind === 'question' ? ' ?' : ''), x0 + 2, 116); lastCi = s.ci; }
   });
+  const S = SND?.sound;
+  if (S?.track && S.music !== false) {
+    ctx.fillStyle = 'rgba(198,192,230,.35)';
+    (S.beats || []).forEach(b => { const t = b - (S.music_offset || 0); if (t >= 0 && t <= total) ctx.fillRect(X(t), 100, 1, 4); });
+    const lab = '♪ ' + S.track.title; ctx.fillStyle = '#a7a2c9';
+    ctx.fillText(lab, Math.min(X(total), view1) - ctx.measureText(lab).width - 8, 116);
+  }
+  (S?.sfx || []).forEach(x => { ctx.fillStyle = '#c6c0e6'; ctx.beginPath(); const px = X(x.at);
+    ctx.moveTo(px, 62); ctx.lineTo(px + 4, 66); ctx.lineTo(px, 70); ctx.lineTo(px - 4, 66); ctx.fill(); });
   (P?.notes || []).forEach(n => { ctx.fillStyle = '#e8c37a'; ctx.beginPath(); ctx.moveTo(X(n.t) - 4, 12); ctx.lineTo(X(n.t) + 4, 12); ctx.lineTo(X(n.t), 18); ctx.fill(); });
   const px = X(recNow()); ctx.fillStyle = '#fff'; ctx.fillRect(px - 1, 12, 2, 92);
   ctx.beginPath(); ctx.arc(px, 12, 4, 0, Math.PI * 2); ctx.fill();

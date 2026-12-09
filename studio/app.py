@@ -27,10 +27,13 @@ from .styles import GRADES, Kits, installed_fonts
 DEFAULT_LIBRARY = Path.home() / "Movies" / "obCINE Projects"
 OLD_LIBRARY = Path.home() / "Movies" / "Brand Studio Projects"
 MEDIA_EXT = VIDEO_EXT | AUDIO_EXT
-WEIGHTS = {"ingest": (0.0, 0.3), "transcribe": (0.3, 0.92), "parse": (0.92, 1.0)}
+WEIGHTS = {"ingest": (0.0, 0.25), "analyze": (0.25, 0.33), "transcribe": (0.33, 0.88),
+           "parse": (0.88, 0.92), "music": (0.92, 1.0)}
 STAGE_LABEL = {"ingest": "Organizing footage and syncing audio",
                "transcribe": "Transcribing (word by word)",
-               "parse": "Finding your questions and cutting dead air"}
+               "analyze": "Listening for sounds and finding the people in each shot",
+               "parse": "Finding your questions and cutting dead air",
+               "music": "Choosing music and timing cuts to the beat"}
 
 
 def slugify(name: str) -> str:
@@ -212,16 +215,16 @@ class Library:
             t.join(timeout=30)
         shutil.rmtree(p.root)  # rmtree removes symlinks themselves, not their targets
 
-    def start(self, p: Project, force_parse: bool = True) -> None:
+    def start(self, p: Project, force_parse: bool = True, redo: bool = False) -> None:
         slug = p.root.name
         t = self.threads.get(slug)
         if t and t.is_alive():
             return
-        t = threading.Thread(target=self._run, args=(p,), daemon=True)
+        t = threading.Thread(target=self._run, args=(p, redo), daemon=True)
         self.threads[slug] = t
         t.start()
 
-    def _run(self, p: Project) -> None:
+    def _run(self, p: Project, redo: bool = False) -> None:
         state = {"status": "running", "stage": "ingest", "progress": 0.0,
                  "message": STAGE_LABEL["ingest"], "started": time.time(), "log": []}
 
@@ -255,12 +258,22 @@ class Library:
             save()
             prog("ingest")(0)
             ingest_mod.ingest(p, log=log, progress=prog("ingest"))
+            prog("analyze")(0)
+            from . import analyze as an_mod
+            an_mod.analyze(p, log=log, progress=prog("analyze"), force=redo)
             prog("transcribe")(0)
             backend, model = tr_mod.best_backend(quiet)
             log(f"speech model: {backend} / {model} (first run downloads it)")
-            tr_mod.transcribe(p, backend=backend, model=model, log=log, progress=prog("transcribe"))
+            tr_mod.transcribe(p, backend=backend, model=model, log=log, progress=prog("transcribe"),
+                              force=redo)
             prog("parse")(0)
             rc = parse_mod.parse(p, log=log)
+            prog("music")(0)
+            try:
+                auto_music(p, log=log)
+            except Exception as e:  # noqa: BLE001 - music is optional
+                log(f"music: {e}")
+            rc = p.read_json(p.roughcut_path)
             s = summarize(rc)
             state.update(status="done", progress=1.0, stage="review",
                          message=f"Rough cut ready: {s['enabled']} clips, "
@@ -276,6 +289,46 @@ class Library:
         finally:
             self.cancel.discard(p.root.name)
             self.busy.release()
+
+
+def auto_music(p: Project, log=print) -> dict | None:
+    """If Epidemic Sound is connected and the project wants music, pick the
+    best match for the brief, fit it to the cut's length and snap the cuts to
+    its beat."""
+    from . import music as mu
+    from . import render as render_mod
+    from . import styles as styles_mod
+    if not mu.get_key() or p.brief.get("music") is False:
+        return None
+    sound = mu.load_sound(p)
+    rc = p.read_json(p.roughcut_path)
+    if sound.get("track"):  # re-run: keep the chosen music, re-time the new cut to it
+        if sound.get("beats"):
+            media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
+            if mu.snap_to_beats(rc, media, sound["beats"], sound.get("music_offset") or 0):
+                p.write_json(p.roughcut_path, rc)
+        return sound["track"]
+    edl = render_mod.edit_list(p, rc)
+    if not edl:
+        return None
+    kit = None
+    if p.brief.get("brand_kit"):
+        kit = styles_mod.Kits(p.root.parent).get(p.brief["brand_kit"])
+    client = mu.Epidemic()
+    q = mu.music_query(p.brief, kit)
+    found = mu.search_music(client, q, n=6)
+    if not found:
+        return None
+    total = edl[-1]["rec_out"]
+    track = mu.fetch_track(client, found[0], mu.music_dir(p), target_s=total + 3)
+    bt = mu.beat_times(mu.music_dir(p) / track["file"], track.get("bpm"))
+    media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
+    moved = mu.snap_to_beats(rc, media, bt["beats"])
+    if moved:
+        p.write_json(p.roughcut_path, rc)
+    mu.save_sound(p, {"track": track, "beats": bt["beats"], "suggestions": found, "query": q})
+    log(f"music: {track['title']} ({q}); {moved} cuts on the beat")
+    return track
 
 
 def browse(path: str | None) -> dict:
@@ -402,6 +455,13 @@ class AppHandler(Handler):
         if path == "/api/kits":
             return self._json({"kits": self.library.kits.list(),
                                "grades": {k: v["label"] for k, v in GRADES.items()}})
+        if path == "/api/music/status":
+            from . import analyze as an_mod
+            from . import music as mu
+            if not hasattr(self.library, "_caps"):
+                self.library._caps = an_mod.capabilities()
+            return self._json({"epidemic": bool(mu.get_key()), "key_link": mu.KEY_LINK,
+                               "helper": self.library._caps})
         if path == "/api/fonts":
             if not hasattr(self.library, "_fonts"):
                 self.library._fonts = installed_fonts()
@@ -445,7 +505,7 @@ class AppHandler(Handler):
                         if k in data["brief"]:
                             b[k] = data["brief"][k]
                     p.write_json(p.brief_path, b)
-                self.library.start(p)
+                self.library.start(p, redo=bool(data.get("redo")))
                 return self._json({"ok": True})
             if m := re.match(r"^/api/projects/([^/]+)/stop$", path):
                 self.library.stop(self.library.project(m.group(1)))
@@ -458,6 +518,18 @@ class AppHandler(Handler):
                 if platform.system() == "Darwin":
                     subprocess.Popen(["open", str(p.root)])
                 return self._json({"ok": True, "path": str(p.root)})
+            if path == "/api/music/key":
+                from . import music as mu
+                key = (data.get("key") or "").strip()
+                if not key:
+                    mu.clear_key()
+                    return self._json({"epidemic": False})
+                try:
+                    mu.search_music(mu.Epidemic(key=key), "calm acoustic", n=1)
+                except mu.MusicError as e:
+                    return self._json({"error": str(e)}, 400)
+                mu.set_key(key)
+                return self._json({"epidemic": True})
             if path == "/api/kits":
                 return self._json(self.library.kits.save(data))
             if m := re.match(r"^/api/kits/([^/]+)/file$", path):

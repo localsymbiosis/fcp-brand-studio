@@ -69,6 +69,19 @@ def thumb(p: Project, mid: str, t: float) -> Path | None:
     return out if out.exists() else None
 
 
+def run_job(jobs: dict, prefix: str, fn) -> str:
+    job = f"{prefix}-{int(time.time() * 1000)}"
+    jobs[job] = {"status": "running", "progress": 0}
+
+    def work():
+        try:
+            jobs[job] = {"status": "done", "progress": 1, **(fn() or {})}
+        except Exception as e:  # noqa: BLE001 - surfaced to the page
+            jobs[job] = {"status": "error", "error": str(e)[-600:]}
+    threading.Thread(target=work, daemon=True).start()
+    return job
+
+
 def public_style(st: dict) -> dict:
     out = {k: v for k, v in st.items() if k not in ("kit_dir",)}
     if out.get("kit_data"):
@@ -204,12 +217,100 @@ class Handler(BaseHTTPRequestHandler):
             files = sorted((p.dir("deliverables")).glob("*"), key=lambda f: -f.stat().st_mtime)
             return self._json([{"name": f.name, "mb": round(f.stat().st_size / 1e6, 1)} for f in files
                                if f.suffix.lower() in (".mp4", ".mov", ".fcpxml", ".edl")])
+        if path == "/api/sound":
+            return self._json(sound_state(p))
+        if path.startswith("/api/framing/"):
+            from . import analyze
+            aspect = path.rsplit("/", 1)[1].replace("x", ":")
+            rc = p.read_json(p.roughcut_path)
+            return self._json(analyze.framing(p, render.edit_list(p, rc), aspect) if rc else [])
+        if path.startswith("/music/"):
+            from . import music
+            f = (music.music_dir(p) / path[len("/music/"):]).resolve()
+            if music.music_dir(p).resolve() in f.parents and f.exists():
+                return self._file(f)
+            return self._json({"error": "not found"}, 404)
+        if path == "/renders/mix.wav":
+            return self._file(p.work / "renders" / "mix.wav")
         if path.startswith("/api/peaks/"):
             return self._json(peaks(p, path.rsplit("/", 1)[1]))
         if path == "/renders/roughcut_preview.mp4":
             return self._file(p.work / "renders" / "roughcut_preview.mp4")
         if path.startswith("/api/job/"):
             return self._json(self.jobs.get(path.rsplit("/", 1)[1], {"status": "unknown"}))
+        return self._json({"error": "not found"}, 404)
+
+    def sound_post(self, p: Project, path: str, data: dict):
+        from . import music
+        if path == "/api/sound":
+            return self._json({"sound": music.save_sound(p, data)})
+        if path == "/api/sound/search":
+            try:
+                client = music.Epidemic()
+                term = (data.get("term") or "").strip() or music.music_query(p.brief)
+                if data.get("kind") == "sfx":
+                    return self._json({"results": music.search_sfx(client, term)})
+                res = music.search_music(client, term, n=10)
+                music.save_sound(p, {"suggestions": res, "query": term})
+                return self._json({"results": res})
+            except music.MusicError as e:
+                return self._json({"error": str(e)}, 400)
+        if path == "/api/sound/use":
+            track = data["track"]
+
+            def fetch():
+                rc = p.read_json(p.roughcut_path)
+                edl = render.edit_list(p, rc)
+                total = edl[-1]["rec_out"] if edl else None
+                t = music.fetch_track(music.Epidemic(), track, music.music_dir(p),
+                                      target_s=(total + 3) if total else None)
+                bt = music.beat_times(music.music_dir(p) / t["file"], t.get("bpm"))
+                music.save_sound(p, {"track": t, "beats": bt["beats"], "music_offset": 0.0, "music": True})
+                return {"track": t}
+            return self._json({"job": run_job(self.jobs, "music", fetch)})
+        if path == "/api/sound/sfx":
+            sfx, at = data["sfx"], float(data.get("at", 0))
+
+            def fetch_fx():
+                f = music.fetch_sfx(music.Epidemic(), sfx, music.music_dir(p))
+                snd = music.load_sound(p)
+                item = {"id": f["id"], "title": f["title"], "file": f["file"], "at": round(at, 3),
+                        "db": float(data.get("db", -8)), "duration": f.get("duration")}
+                music.save_sound(p, {"sfx": [*snd["sfx"], item]})
+                return {"sfx": item}
+            return self._json({"job": run_job(self.jobs, "sfx", fetch_fx)})
+        if path == "/api/sound/whoosh":
+            def whoosh():
+                snd = music.load_sound(p)
+                upd = {"whoosh": bool(data.get("on"))}
+                if upd["whoosh"] and not snd.get("whoosh_file"):
+                    client = music.Epidemic()
+                    res = music.search_sfx(client, "soft whoosh transition", n=3, max_ms=3000)
+                    if not res:
+                        raise ValueError("No whoosh found")
+                    upd["whoosh_file"] = music.fetch_sfx(client, res[0], music.music_dir(p))["file"]
+                music.save_sound(p, upd)
+                return {"sound": music.load_sound(p)}
+            return self._json({"job": run_job(self.jobs, "whoosh", whoosh)})
+        if path == "/api/sound/snap":
+            snd = music.load_sound(p)
+            rc = p.read_json(p.roughcut_path)
+            media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
+            hist = p.work / "roughcut_history"
+            hist.mkdir(parents=True, exist_ok=True)
+            shutil.copy(p.roughcut_path, hist / f"{time.strftime('%Y%m%d-%H%M%S')}.json")
+            moved = music.snap_to_beats(rc, media, snd.get("beats") or [], snd.get("music_offset") or 0)
+            p.write_json(p.roughcut_path, rc)
+            return self._json({"moved": moved, "roughcut": rc, "stats": summarize(rc)})
+        if path == "/api/sound/mix":
+            def mix():
+                rc = p.read_json(p.roughcut_path)
+                edl = render.edit_list(p, rc)
+                out = p.work / "renders" / "mix.wav"
+                out.parent.mkdir(parents=True, exist_ok=True)
+                music.build_mix(p, edl, rc, music.load_sound(p), out, final=False, log=lambda *_: None)
+                return {"url": f"renders/mix.wav?v={int(time.time())}"}
+            return self._json({"job": run_job(self.jobs, "mix", mix)})
         return self._json({"error": "not found"}, 404)
 
     def project_post(self, p: Project, path: str):
@@ -268,6 +369,8 @@ class Handler(BaseHTTPRequestHandler):
                         self.jobs[job] = {"status": "error", "error": str(e)[-600:]}
                 threading.Thread(target=work_export, daemon=True).start()
                 return self._json({"job": job})
+            if path.startswith("/api/sound"):
+                return self.sound_post(p, path, data)
             if path == "/api/reveal":
                 import platform
                 import subprocess
@@ -295,6 +398,30 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, json.JSONDecodeError) as e:
             return self._json({"error": str(e)}, 400)
         return self._json({"error": "not found"}, 404)
+
+
+def sound_state(p: Project) -> dict:
+    from . import analyze
+    from . import music
+    snd = music.load_sound(p)
+    media = p.read_json(p.media_index_path, []) or []
+    events = {}
+    for m in media:
+        d = p.read_json(analyze.sounds_path(p, m["id"]))
+        if d:
+            events[m["id"]] = {"events": d.get("events", []), "music_ratio": d.get("music_ratio")}
+    caps = analyze.capabilities()
+    rc = p.read_json(p.roughcut_path)
+    modes = {}
+    if rc:
+        edl = render.edit_list(p, rc)
+        for x in music.plan_audio(p, edl, rc, snd, voice_ok=bool(caps.get("isolate"))):
+            modes[x["clip"]] = x["mode"]
+    all_events = [e for v in events.values() for e in v["events"]]
+    return {"sound": snd, "epidemic": bool(music.get_key()), "key_link": music.KEY_LINK, "caps": caps,
+            "events": events, "modes": modes, "sfx_ideas": music.sfx_ideas(all_events),
+            "formats": p.brief.get("formats") or ["16:9"],
+            "query": snd.get("query") or music.music_query(p.brief)}
 
 
 def serve(project: Project, port: int = 8765, open_browser: bool = True) -> ThreadingHTTPServer:

@@ -32,11 +32,13 @@
   </section>
   <section>
     <div class="eyebrow">Step 3</div><h1>Export your edit</h1><p class="lead">Rendered from your original footage at full quality, with your brand applied.</p>
+    <div class="row"><span>Shape</span><div class="seg" data-opt="aspect" id="shape"><span data-v="source" class="on">Original</span><span data-v="9:16">9:16 Reels</span><span data-v="1:1">1:1</span><span data-v="4:5">4:5</span></div></div>
     <div class="row"><span>Format</span><div class="seg" data-opt="format"><span data-v="mp4" class="on">MP4</span><span data-v="prores">ProRes (MOV)</span></div></div>
     <div class="row"><span>Resolution</span><div class="seg" data-opt="resolution"><span data-v="2160">4K</span><span data-v="1080" class="on">1080p</span><span data-v="720">720p</span></div></div>
     <div class="row"><span>Quality</span><div class="seg" data-opt="quality"><span data-v="high" class="on">High</span><span data-v="standard">Standard (smaller file)</span></div></div>
     <div class="row"><span>Burn in captions</span><div><span class="toggle on" data-tog="captions"></span></div></div>
     <div class="row"><span>Include audio</span><div><span class="toggle on" data-tog="audio"></span></div></div>
+    <div class="row" id="musicrow" style="display:none"><span>Music &amp; effects</span><div style="display:flex;align-items:center;gap:12px"><span class="toggle on" data-tog="music"></span><span class="dim" style="font-size:13px" id="musicline"></span></div></div>
     <div class="row"><span>Editing files</span><div style="display:flex;align-items:center;gap:12px"><span class="toggle on" data-tog="interchange"></span>
       <span class="dim" style="font-size:13px">Also save a timeline for Final Cut, Resolve or Premiere</span></div></div>
     <div class="row"><span>Saves to</span><div><button class="ghost" id="reveal" style="padding-left:0">📁 This project's deliverables folder</button></div></div>
@@ -50,9 +52,13 @@
 const BASE = location.pathname.replace(/\/export\/?$/, '');
 const SLUG = decodeURIComponent(BASE.slice(3));
 $('#top').innerHTML = topbar({step: 3, slug: SLUG});
-const opts = {format: 'mp4', resolution: '1080', quality: 'high', captions: true, audio: true, interchange: true};
-$$('[data-opt]').forEach(g => g.querySelectorAll('[data-v]').forEach(o => o.onclick = () => {
-  g.querySelectorAll('[data-v]').forEach(x => x.classList.remove('on')); o.classList.add('on'); opts[g.dataset.opt] = o.dataset.v; }));
+const opts = {format: 'mp4', resolution: '1080', quality: 'high', captions: true, audio: true, music: true, interchange: true, aspect: 'source'};
+const AR = {'9:16': '9/16', '1:1': '1/1', '4:5': '4/5'};
+function pick(name, val) { const g = $(`[data-opt="${name}"]`); g.querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x.dataset.v === val)); opts[name] = val;
+  if (name === 'aspect') { $('.poster').style.aspectRatio = AR[val] || '16/9'; $('.poster').style.maxWidth = AR[val] ? '300px' : '';
+    const res = {'2160': '4K', '1080': '1080p', '720': '720p'};
+    $$('[data-opt="resolution"] [data-v]').forEach(x => { const s = +x.dataset.v; x.textContent = val === '9:16' ? `${s} × ${Math.round(s * 16 / 9)}` : res[x.dataset.v]; }); } }
+$$('[data-opt]').forEach(g => g.querySelectorAll('[data-v]').forEach(o => o.onclick = () => pick(g.dataset.opt, o.dataset.v)));
 $$('[data-tog]').forEach(t => t.onclick = () => { t.classList.toggle('on'); opts[t.dataset.tog] = t.classList.contains('on'); });
 $('#reveal').onclick = () => api(BASE + '/api/reveal', {});
 (async () => {
@@ -69,6 +75,11 @@ $('#reveal').onclick = () => api(BASE + '/api/reveal', {});
   $('#poster').style.filter = (await api(BASE + '/api/style')).grades[S.grade_used]?.css || '';
   $('#kitline').innerHTML = k ? `<span class="chip lav">${esc(k.name)}</span> <span class="dim" style="font-size:13px">${[S.captions && 'captions', S.titles && 'question titles', S.logo && 'logo', S.end_card && 'end card'].filter(Boolean).join(' · ')} · ${esc(S.grade_used)} grade</span>`
     : '<span class="dim" style="font-size:13px">No brand kit. Pick one in the Brand panel of the editor.</span>';
+  try { const SN = await api(BASE + '/api/sound');
+    const fm = (SN.formats || []).find(f => AR[f]); if (fm) pick('aspect', fm);
+    const s = SN.sound; if (s.track || (s.sfx || []).length) { $('#musicrow').style.display = '';
+      $('#musicline').textContent = [s.track && '♪ ' + s.track.title, (s.sfx || []).length && s.sfx.length + (s.sfx.length === 1 ? ' sound effect' : ' sound effects')].filter(Boolean).join(' · '); }
+  } catch { }
   if (!rc.approved) $('#err').innerHTML = '<span style="color:var(--warn)">The rough cut isn\'t approved yet. You can still export a draft.</span>';
 })();
 $('#go').onclick = async () => {
