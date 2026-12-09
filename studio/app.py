@@ -229,6 +229,19 @@ def count_media(path: str, cap: int = 5000) -> dict:
     return {"files": n, "gb": round(size / 1e9, 2), "partial": seen > cap}
 
 
+def choose_folder(prompt: str = "Choose the folder with your footage") -> str | None:
+    """Native macOS folder dialog (brought to the front). None if cancelled."""
+    if platform.system() != "Darwin":
+        return None
+    script = ('activate\n'
+              f'set f to choose folder with prompt "{prompt}" '
+              'default location (path to movies folder)\n'
+              'POSIX path of f')
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    path = r.stdout.strip()
+    return path.rstrip("/") or None if r.returncode == 0 else None
+
+
 class AppHandler(Handler):
     library: Library
     server_ref: list
@@ -297,6 +310,11 @@ class AppHandler(Handler):
                 if platform.system() == "Darwin":
                     subprocess.Popen(["open", str(p.root)])
                 return self._json({"ok": True, "path": str(p.root)})
+            if path == "/api/choose-folder":
+                chosen = choose_folder(str(data.get("prompt") or "Choose a folder")[:120].replace('"', "'"))
+                if not chosen:
+                    return self._json({"cancelled": True})
+                return self._json({"path": chosen, **count_media(chosen)})
             if path == "/api/quit":
                 self._json({"ok": True})
                 threading.Thread(target=self.server_ref[0].shutdown, daemon=True).start()
