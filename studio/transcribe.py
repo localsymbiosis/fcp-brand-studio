@@ -96,10 +96,9 @@ def drop_unheard(tr: dict, sounds: dict | None, offset: float = 0.0) -> None:
     bad = []
     for seg in tr["segments"]:
         s, e = seg["s"] + offset, seg["e"] + offset
-        n = len(seg["text"].split())
         if heard(s, e):
             continue
-        if HALLUCINATIONS.match(seg["text"].strip()) or (e - s > 2 and n / (e - s) < 1.2):
+        if HALLUCINATIONS.match(seg["text"].strip()):
             bad.append((seg["s"], seg["e"]))
     if not bad:
         return
@@ -227,7 +226,7 @@ def transcribe(project: Project, model: str = "small", backend: str = "faster-wh
         import time as _t
         stop = threading.Event()
         span = sum(b - a for a, b in regions) if regions else (m.get("duration") or 60)
-        expected = 8 + span * 0.25
+        expected = 10 + max(span, (m.get("duration") or span)) * 0.2
         t0 = _t.time()
 
         def ticker():

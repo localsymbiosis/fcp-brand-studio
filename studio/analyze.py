@@ -114,7 +114,7 @@ def summarize_sounds(windows: list[dict], min_conf: float = 0.35) -> dict:
             events.append({"s": w["s"], "e": w["e"], "label": name, "conf": top[1]})
     # a single window is often a misfire; keep it only when the classifier is sure
     events = [e for e in events if e["e"] - e["s"] > 1.6 or e["conf"] >= 0.6]
-    speech = [[w["s"], w["e"]] for w in windows if any(l[0] in QUIET_LABELS - {"silence", "music"} and l[1] >= 0.25
+    speech = [[w["s"], w["e"]] for w in windows if any(l[0] in QUIET_LABELS - {"silence", "music"} and l[1] >= 0.12
                                                      for l in w.get("labels") or [])]
     return {"events": events, "music_ratio": round(music / len(windows), 3) if windows else 0.0,
             "speech": speech}
@@ -167,6 +167,7 @@ def subject_centers(res: dict) -> dict:
     else the biggest person, else the most salient thing. x/y are its centre
     (0..1), or None when nothing was found."""
     ts, xs, ys = [], [], []
+    prev_x = None
     for f in res.get("frames") or []:
         boxes = f.get("boxes") or []
         pick = None
@@ -174,10 +175,17 @@ def subject_centers(res: dict) -> dict:
             cand = [b for b in boxes if b["kind"] == kind and b.get("c", 1) >= min_c and b["w"] * b["h"] > 0.0004]
             if cand:
                 pick = max(cand, key=lambda b: b["w"] * b["h"])
+                if prev_x is not None and len(cand) > 1:
+                    # stay with the person we were following unless someone is much bigger
+                    near = min(cand, key=lambda b: abs(b["x"] + b["w"] / 2 - prev_x))
+                    if near["w"] * near["h"] * 1.8 >= pick["w"] * pick["h"]:
+                        pick = near
                 if kind == "person":  # aim for the head end of a body box
                     pick = dict(pick, h=min(pick["h"], pick["w"] * 1.2))
                 break
         ts.append(f["t"])
+        if pick:
+            prev_x = pick["x"] + pick["w"] / 2
         xs.append(round(pick["x"] + pick["w"] / 2, 4) if pick else None)
         ys.append(round(pick["y"] + pick["h"] / 2, 4) if pick else None)
     return {"aspect": res.get("aspect"), "t": ts, "x": xs, "y": ys}
