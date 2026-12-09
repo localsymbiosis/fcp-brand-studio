@@ -56,7 +56,64 @@ DEFAULT_KIT = {
 }
 
 DEFAULT_STYLE = {"kit": None, "captions": True, "titles": True, "logo": True,
-                 "grade": None, "end_card": True}
+                 "grade": None, "end_card": True, "color": None}
+
+# Primary colour correction, Resolve-style. Wheels are {x, y, l}: x/y push the
+# colour (-1..1 on a hue wheel), l is the wheel's master (luminance) ring.
+COLOR_DEFAULT = {"exposure": 0.0, "contrast": 1.0, "saturation": 1.0, "temperature": 0.0, "tint": 0.0,
+                 "lift": {"x": 0, "y": 0, "l": 0}, "gamma": {"x": 0, "y": 0, "l": 0},
+                 "gain": {"x": 0, "y": 0, "l": 0}}
+
+
+def _wheel(w: dict | None) -> tuple[list[float], float]:
+    import math
+    w = w or {}
+    x, y = float(w.get("x", 0)), float(w.get("y", 0))
+    amt, th = min(1.0, math.hypot(x, y)), math.atan2(y, x)
+    return [amt * math.cos(th - k * 2 * math.pi / 3) for k in range(3)], float(w.get("l", 0))
+
+
+def color_params(c: dict | None) -> dict | None:
+    """Per-channel transfer (out = A * in^E + O, in 0..1) plus saturation.
+    The editor's live preview uses the same numbers as an SVG filter."""
+    if not c:
+        return None
+    c = {**COLOR_DEFAULT, **c}
+    lift, ll = _wheel(c["lift"])
+    gam, gl = _wheel(c["gamma"])
+    gain, hl = _wheel(c["gain"])
+    T, Ti = float(c["temperature"]), float(c["tint"])
+    wb = [(1 + 0.18 * T) * (1 + 0.06 * Ti), 1 - 0.12 * Ti, (1 - 0.18 * T) * (1 + 0.06 * Ti)]
+    k = float(c["contrast"])
+    out = {"A": [], "E": [], "O": [], "S": float(c["saturation"])}
+    for i in range(3):
+        G = 2 ** float(c["exposure"]) * (1 + 0.5 * hl + 0.25 * gain[i]) * wb[i]
+        L = 0.15 * ll + 0.08 * lift[i]
+        g = max(0.2, 1 + 0.5 * gl + 0.2 * gam[i])
+        out["A"].append(round(k * (1 - L) * G, 5))
+        out["E"].append(round(1 / g, 5))
+        out["O"].append(round(k * L + 0.5 * (1 - k), 5))
+    return out
+
+
+def is_neutral(c: dict | None) -> bool:
+    p = color_params(c)
+    return not p or (all(abs(a - 1) < 1e-4 for a in p["A"]) and all(abs(e - 1) < 1e-4 for e in p["E"])
+                     and all(abs(o) < 1e-4 for o in p["O"]) and abs(p["S"] - 1) < 1e-4)
+
+
+def color_ff(c: dict | None) -> str:
+    """ffmpeg filters for the colour correction (empty when neutral)."""
+    if is_neutral(c):
+        return ""
+    p = color_params(c)
+    lut = ":".join(f"{ch}='clip(255*({p['A'][i]}*pow(val/255,{p['E'][i]})+({p['O'][i]})),0,255)'"
+                   for i, ch in enumerate("rgb"))
+    s = p["S"]
+    mix = (f"colorchannelmixer=rr={0.213 + 0.787 * s:.4f}:rg={0.715 - 0.715 * s:.4f}:rb={0.072 - 0.072 * s:.4f}:"
+           f"gr={0.213 - 0.213 * s:.4f}:gg={0.715 + 0.285 * s:.4f}:gb={0.072 - 0.072 * s:.4f}:"
+           f"br={0.213 - 0.213 * s:.4f}:bg={0.715 - 0.715 * s:.4f}:bb={0.072 + 0.928 * s:.4f}")
+    return f"format=rgb24,lutrgb={lut},{mix}"
 
 FONT_EXT = {".ttf", ".otf", ".ttc"}
 

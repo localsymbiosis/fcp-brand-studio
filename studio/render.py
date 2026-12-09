@@ -267,6 +267,9 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
                 vf[:2] = [f"crop=w=iw:h='2*trunc(iw/{target:.5f}/2)':y='(ih-oh)*0.4'", f"scale={W}:{H}"]
             if grade:
                 vf.insert(2, grade)
+            cc = st.color_ff(style.get("color"))
+            if cc:
+                vf.insert(-1, cc)  # before the final pixel-format conversion
             if dips:  # quick dip through black where the camera/clip changes
                 if i > 0 and edl[i - 1]["media"]["id"] != m["id"]:
                     vf.append("fade=t=in:st=0:d=0.12")

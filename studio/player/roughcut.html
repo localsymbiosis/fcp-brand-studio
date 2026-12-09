@@ -94,10 +94,14 @@
 </head>
 <body>
 <div id="top"></div>
+<svg width="0" height="0" style="position:absolute"><filter id="cc" color-interpolation-filters="sRGB">
+  <feComponentTransfer><feFuncR id="ccr" type="gamma" amplitude="1" exponent="1" offset="0"/><feFuncG id="ccg" type="gamma" amplitude="1" exponent="1" offset="0"/><feFuncB id="ccb" type="gamma" amplitude="1" exponent="1" offset="0"/></feComponentTransfer>
+  <feColorMatrix id="ccs" type="saturate" values="1"/></filter></svg>
 <main>
   <nav class="rail">
     <button data-panel="transcript" class="on"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h10"/></svg>Transcript</button>
     <button data-panel="brand"><svg viewBox="0 0 24 24"><path d="M12 3l8 5v8l-8 5-8-5V8z"/><path d="M10 9l5 3-5 3z"/></svg>Brand</button>
+    <button data-panel="color"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor" stroke="none" opacity=".35"/><circle cx="12" cy="12" r="2.5"/></svg>Color</button>
     <button data-panel="sound"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Sound</button>
     <button data-panel="notes"><svg viewBox="0 0 24 24"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4"/></svg>Notes</button>
   </nav>
@@ -279,9 +283,26 @@ async function tick() {
 $('#scrub').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); seekRec((e.clientX - r.left) / r.width * total); };
 
 // --- brand look on the preview ---------------------------------------------
+let bypass = false;
+function colorParams(c) {  // same maths as studio/styles.py color_params
+  const wheel = w => { w = w || {}; const x = +w.x || 0, y = +w.y || 0, a = Math.min(1, Math.hypot(x, y)), th = Math.atan2(y, x);
+    return [[0, 1, 2].map(k => a * Math.cos(th - k * 2 * Math.PI / 3)), +w.l || 0]; };
+  const [lift, ll] = wheel(c.lift), [gam, gl] = wheel(c.gamma), [gain, hl] = wheel(c.gain);
+  const T = +c.temperature || 0, Ti = +c.tint || 0, k = +c.contrast || 1;
+  const wb = [(1 + .18 * T) * (1 + .06 * Ti), 1 - .12 * Ti, (1 - .18 * T) * (1 + .06 * Ti)];
+  return [0, 1, 2].map(i => { const G = 2 ** (+c.exposure || 0) * (1 + .5 * hl + .25 * gain[i]) * wb[i], L = .15 * ll + .08 * lift[i],
+    g = Math.max(.2, 1 + .5 * gl + .2 * gam[i]); return {A: k * (1 - L) * G, E: 1 / g, O: k * L + .5 * (1 - k)}; });
+}
+function applyColor() {
+  const c = STYLE?.color || {}, p = colorParams(c);
+  ['ccr', 'ccg', 'ccb'].forEach((id, i) => { const f = document.getElementById(id);
+    f.setAttribute('amplitude', p[i].A); f.setAttribute('exponent', p[i].E); f.setAttribute('offset', p[i].O); });
+  document.getElementById('ccs').setAttribute('values', c.saturation ?? 1);
+  v.style.filter = bypass ? 'none' : ((GRADES[STYLE?.grade_used]?.css || '') + ' url(#cc)').trim();
+}
 function applyLook() {
   const k = STYLE?.kit_data;
-  v.style.filter = GRADES[STYLE?.grade_used]?.css || 'none';
+  applyColor();
   const L = $('#ov-logo'), logo = k && (k.logo_light || k.logo);
   if (k && STYLE.logo && logo) {
     L.src = `/kits/${encodeURIComponent(k.id)}/${encodeURIComponent(logo)}?v=${Math.round(k.updated || 0)}`; L.style.display = 'block';
@@ -329,6 +350,7 @@ function showPanel(name) {
     renderClips();
   } else if (name === 'brand') renderBrand();
   else if (name === 'sound') renderSound();
+  else if (name === 'color') renderColor();
   else renderNotes();
 }
 function inPieces(c, w) { const mid = (w.s + w.e) / 2; return c.pieces.some(p => mid >= p[0] && mid <= p[1]); }
@@ -418,12 +440,68 @@ function renderBrand() {
     <label class="f" style="margin-top:20px">Show on video</label>
     ${[['captions','Captions'],['titles','Question titles'],['logo','Logo'],['end_card','End card (in export)']].map(([key, l]) =>
       `<div class="trow"><span>${l}</span><span class="toggle ${STYLE[key] ? 'on' : ''}" data-st="${key}"></span></div>`).join('')}
-    <label class="f" style="margin-top:20px">Colour grade ${k && !STYLE.grade ? '<span class="faint">(from kit)</span>' : ''}</label>
-    <div class="grades">${Object.entries(GRADES).map(([g, x]) => `<div class="grade ${STYLE.grade_used === g ? 'on' : ''}" data-grade="${g}">
-      ${sample ? `<img src="${sample}" style="filter:${x.css}">` : ''}<div>${esc(x.label)}</div></div>`).join('')}</div>`;
+    <p class="help" style="margin-top:16px">Colour looks and correction are in the <a href="#" onclick="showPanel('color');return false">Color</a> panel.</p>`;
   $('#kitsel').onchange = e => setStyle({kit: e.target.value || null, grade: null});
   $$('[data-st]').forEach(t => t.onclick = () => setStyle({[t.dataset.st]: !t.classList.contains('on')}));
-  $$('[data-grade]').forEach(g => g.onclick = () => setStyle({grade: g.dataset.grade}));
+}
+// --- colour: looks + Resolve-style primaries -----------------------------------
+const CSLIDERS = [['exposure', 'Exposure', -2, 2, .05, v => (v > 0 ? '+' : '') + (+v).toFixed(2) + ' st'],
+  ['contrast', 'Contrast', .5, 1.5, .01, v => Math.round(v * 100)], ['saturation', 'Saturation', 0, 2, .01, v => Math.round(v * 100)],
+  ['temperature', 'Temperature', -1, 1, .01, v => v < 0 ? 'cool ' + Math.round(-v * 100) : v > 0 ? 'warm ' + Math.round(v * 100) : '0'],
+  ['tint', 'Tint', -1, 1, .01, v => v < 0 ? 'green ' + Math.round(-v * 100) : v > 0 ? 'magenta ' + Math.round(v * 100) : '0']];
+let LOOKS = [], colorTimer = null;
+function saveColorSoon() { clearTimeout(colorTimer); colorTimer = setTimeout(() => api(BASE + '/api/style', {color: STYLE.color}), 500); }
+async function renderColor() {
+  const c = STYLE.color, sample = seq[cur] ? `${BASE}/api/thumb/${seq[cur].media}?t=${Math.floor(v.currentTime)}` : '';
+  try { LOOKS = await api(BASE + '/api/looks'); } catch { LOOKS = []; }
+  $('#ph').innerHTML = `<h2>Color</h2><p class="help">Pick a look, then dial in exposure, white balance and the colour wheels. Changes show live and go into the export.</p>`;
+  $('#pb').innerHTML = `
+    <label class="f">Film look ${STYLE.kit_data && !STYLE.grade ? '<span class="faint">(from kit)</span>' : ''}</label>
+    <div class="grades">${Object.entries(GRADES).map(([g, x]) => `<div class="grade ${STYLE.grade_used === g ? 'on' : ''}" data-grade="${g}">
+      ${sample ? `<img src="${sample}" style="filter:${x.css}">` : ''}<div>${esc(x.label)}</div></div>`).join('')}</div>
+    <div style="display:flex;gap:6px;align-items:center;margin:16px 0 4px"><label class="f" style="margin:0;flex:1">Primaries</label>
+      <button class="ghost sm" id="bypass" title="Compare with the original (hold)">◐ Before/after</button><button class="ghost sm" id="creset">Reset</button></div>
+    ${CSLIDERS.map(([k, l, a, b, s, f]) => `<div class="sl"><span style="min-width:84px">${l}</span><input type="range" min="${a}" max="${b}" step="${s}" value="${c[k]}" data-c="${k}"><b>${f(c[k])}</b></div>`).join('')}
+    <label class="f" style="margin-top:16px">Colour wheels</label>
+    <div style="display:flex;gap:8px;justify-content:space-between">${['lift', 'gamma', 'gain'].map(w => `<div style="text-align:center;flex:1">
+      <canvas width="104" height="104" data-wheel="${w}" style="width:100%;max-width:104px;cursor:crosshair" title="Drag to tint ${w === 'lift' ? 'shadows' : w === 'gamma' ? 'midtones' : 'highlights'}; double-click to reset"></canvas>
+      <div style="font-size:11.5px;color:var(--dim)">${w === 'lift' ? 'Lift · shadows' : w === 'gamma' ? 'Gamma · mids' : 'Gain · highlights'}</div>
+      <input type="range" min="-1" max="1" step=".01" value="${c[w].l}" data-wl="${w}" style="width:100%" title="Brightness of the ${w === 'lift' ? 'shadows' : w === 'gamma' ? 'midtones' : 'highlights'}"></div>`).join('')}</div>
+    <label class="f" style="margin-top:16px">Saved looks</label>
+    <div class="ideas">${LOOKS.map(x => `<span class="chip" data-look="${esc(x.name)}" title="Apply">${esc(x.name)} <span data-rmlook="${esc(x.name)}" title="Delete" style="opacity:.6">✕</span></span>`).join('') || '<span class="faint" style="font-size:12px">None yet</span>'}</div>
+    <div style="display:flex;gap:6px"><input id="lookname" type="text" placeholder="Name this look"><button id="savelook">Save look</button></div>`;
+  $$('[data-grade]').forEach(g => g.onclick = async () => { await setStyle({grade: g.dataset.grade}); renderColor(); });
+  $$('[data-c]').forEach(s => s.oninput = () => { c[s.dataset.c] = +s.value; s.nextElementSibling.textContent = CSLIDERS.find(x => x[0] === s.dataset.c)[5](+s.value); applyColor(); saveColorSoon(); });
+  $$('[data-c]').forEach(s => s.ondblclick = () => { s.value = s.dataset.c === 'contrast' || s.dataset.c === 'saturation' ? 1 : 0; s.oninput(); });
+  $$('[data-wl]').forEach(s => s.oninput = () => { c[s.dataset.wl].l = +s.value; applyColor(); saveColorSoon(); });
+  $$('[data-wl]').forEach(s => s.ondblclick = () => { s.value = 0; s.oninput(); });
+  $$('canvas[data-wheel]').forEach(cv => { drawWheel(cv, c[cv.dataset.wheel]);
+    const set = e => { const r = cv.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width - .5) * 2, y = -((e.clientY - r.top) / r.height - .5) * 2;
+      const m = Math.hypot(x, y), s = m > 1 ? 1 / m : 1; Object.assign(c[cv.dataset.wheel], {x: +(x * s).toFixed(3), y: +(y * s).toFixed(3)});
+      drawWheel(cv, c[cv.dataset.wheel]); applyColor(); saveColorSoon(); };
+    cv.onmousedown = e => { set(e); const mv = ev => set(ev), up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
+      window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up); };
+    cv.ondblclick = () => { Object.assign(c[cv.dataset.wheel], {x: 0, y: 0}); drawWheel(cv, c[cv.dataset.wheel]); applyColor(); saveColorSoon(); }; });
+  const bp = $('#bypass');
+  bp.onmousedown = () => { bypass = true; applyColor(); }; bp.onmouseup = bp.onmouseleave = () => { if (bypass) { bypass = false; applyColor(); } };
+  $('#creset').onclick = async () => { STYLE.color = {exposure: 0, contrast: 1, saturation: 1, temperature: 0, tint: 0, lift: {x: 0, y: 0, l: 0}, gamma: {x: 0, y: 0, l: 0}, gain: {x: 0, y: 0, l: 0}};
+    applyColor(); await api(BASE + '/api/style', {color: STYLE.color}); renderColor(); };
+  $('#savelook').onclick = async () => { const n = $('#lookname').value.trim(); if (!n) return; await api(BASE + '/api/looks', {name: n, color: STYLE.color}); toast('Look saved'); renderColor(); };
+  $('#lookname').onkeydown = e => e.stopPropagation();
+  $$('[data-look]').forEach(ch => ch.onclick = async e => {
+    if (e.target.dataset.rmlook) { await api(BASE + '/api/looks', {name: e.target.dataset.rmlook}); return renderColor(); }
+    STYLE.color = JSON.parse(JSON.stringify(LOOKS.find(x => x.name === ch.dataset.look).color)); applyColor();
+    await api(BASE + '/api/style', {color: STYLE.color}); renderColor(); });
+}
+function drawWheel(cv, w) {
+  const g = cv.getContext('2d'), R = cv.width / 2 - 4, C = cv.width / 2; g.clearRect(0, 0, cv.width, cv.height);
+  for (let a = 0; a < 360; a += 2) { g.beginPath(); g.moveTo(C, C); g.arc(C, C, R, (a - 1) * Math.PI / 180, (a + 1.5) * Math.PI / 180); g.closePath();
+    g.fillStyle = `hsl(${(-a + 360) % 360},55%,45%)`; g.fill(); }
+  const grd = g.createRadialGradient(C, C, 0, C, C, R); grd.addColorStop(0, 'rgba(30,30,34,1)'); grd.addColorStop(1, 'rgba(30,30,34,0)');
+  g.fillStyle = grd; g.beginPath(); g.arc(C, C, R, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.25)'; g.beginPath(); g.moveTo(C - 6, C); g.lineTo(C + 6, C); g.moveTo(C, C - 6); g.lineTo(C, C + 6); g.stroke();
+  const px = C + (w.x || 0) * R, py = C - (w.y || 0) * R; g.fillStyle = '#fff'; g.strokeStyle = '#000';
+  g.beginPath(); g.arc(px, py, 5, 0, Math.PI * 2); g.fill(); g.stroke();
 }
 async function setStyle(p) {
   const r = await api(BASE + '/api/style', p); STYLE = r.style; applyKitFonts(STYLE.kit_data); applyLook(); renderBrand();
@@ -464,12 +542,13 @@ function renderSound() {
   const clips = rc.clips.filter(c => c.enabled);
   box.innerHTML = `
     <label class="f">Music</label>
-    ${t ? trackRow(t, true) + `<p class="help">${t.fitted ? 'Edited by Epidemic Sound to fit your cut, with a natural ending.' : 'Full-length track; it fades out at the end.'}</p>` : '<p class="faint">No music yet.</p>'}
+    ${t ? trackRow(t, true) : '<p class="faint">No music yet.</p>'}
+    <div class="trow"><span>Fit</span><span class="seg3" id="fit"><button data-v="cut_to_music" class="${S.fit !== 'fit_music' ? 'on' : ''}" title="The song plays as written; your cuts move onto its beat">Cut to the music</button><button data-v="fit_music" class="${S.fit === 'fit_music' ? 'on' : ''}" title="Epidemic Sound edits the song to your cut's length">Fit music to cut</button></span></div>
+    <div class="trow"><span>Cut on</span><span class="seg3" id="every">${[[1, 'Every beat'], [2, 'Every 2 beats'], [4, 'Every bar']].map(([n, l]) => `<button data-v="${n}" class="${(S.snap_every || 1) == n ? 'on' : ''}">${l}</button>`).join('')}</span></div>
     <div class="trow"><span>Hear the mix while playing</span><span class="toggle ${mixOn ? 'on' : ''}" id="mixon"></span></div>
     <span class="help" id="mixmsg">${mixState}</span>
-    ${t ? `<div class="sl">Music level<input type="range" min="-30" max="-4" step="1" value="${S.music_db}" id="mdb"><b>${S.music_db} dB</b></div>
-    <div class="sl">Under speech<input type="range" min="-24" max="0" step="1" value="${S.duck_db}" id="ddb"><b>${S.duck_db} dB</b></div>
-    <button id="snap" title="Moves each cut a fraction of a second so it lands on the beat, without clipping words">♩ Snap cuts to the beat</button>` : ''}
+    ${t ? `<div class="sl">Under speech<input type="range" min="-24" max="0" step="1" value="${S.duck_db}" id="ddb"><b>${S.duck_db} dB</b></div>
+    <button id="snap" title="Trims or extends each clip so every cut lands on the music, without clipping words">♩ Cut to the beat now</button>` : ''}
     <div style="display:flex;gap:6px;margin:14px 0 4px"><input id="mq" type="text" value="${esc(S.query || SND.query || '')}" placeholder="Describe the music"><button id="mgo">Search</button></div>
     <div id="mres">${(S.suggestions || []).filter(x => !t || x.id !== t.id).map(x => trackRow(x, false)).join('')}</div>
 
@@ -478,13 +557,17 @@ function renderSound() {
     <div class="trow"><span>Whoosh at each new question</span><span class="toggle ${S.whoosh ? 'on' : ''}" id="whoosh"></span></div>
 
     <label class="f" style="margin-top:20px">Clip audio</label>
-    <p class="help">Auto keeps people talking and mutes shots with no speech${voiceOK ? '. Voice only removes the old music under someone talking.' : '.'}</p>
+    <div class="trow"><span>Whole edit</span><span class="seg3" id="dflt">${[['auto', 'Auto'], ['original', 'Keep'], ['voice', 'Voice only'], ['mute', 'Mute all']].map(([k, l]) =>
+      `<button data-v="${k}" class="${(S.default_audio || 'auto') === k ? 'on' : ''}" ${k === 'voice' && !voiceOK ? 'disabled' : ''}>${l}</button>`).join('')}</span></div>
+    <p class="help">Auto keeps people talking and mutes shots with no speech${voiceOK ? '. Voice only removes the old music under someone talking.' : '.'} Mute all leaves just the music and effects. Override single clips below.</p>
     ${clips.map(c => { const m = (S.clip_audio || {})[c.id] || ''; const auto = SND.modes?.[c.id] || 'original';
       const name = (c.words.find(w => !w.filler)?.w ? c.words.filter(w => !w.filler).slice(0, 6).map(w => w.w).join(' ') + '…' : (media[c.media]?.path || '').split('/').pop());
       return `<div class="crow"><span class="n" title="${esc(name)}">${esc(name)}</span><span class="seg3" data-clip="${esc(c.id)}">
         ${[['', 'Auto'], ['original', 'Keep'], ['voice', 'Voice'], ['mute', 'Mute']].map(([k, l]) =>
           `<button data-v="${k}" class="${m === k ? 'on' : ''}" ${k === 'voice' && !voiceOK ? 'disabled title="Needs Apple voice isolation"' : ''} ${k === '' ? `title="Now: ${auto}"` : ''}>${l}</button>`).join('')}</span></div>`; }).join('')}
 
+    <label class="f" style="margin-top:20px">Mixer</label>
+    ${mixerHTML()}
     <label class="f" style="margin-top:20px">Sound effects</label>
     <div class="ideas">${(SND.sfx_ideas || []).map(i => `<span class="chip" data-idea="${esc(i)}">${esc(i)}</span>`).join('')}</div>
     <div style="display:flex;gap:6px"><input id="fq" type="text" placeholder="Search sound effects"><button id="fgo">Search</button></div>
@@ -497,14 +580,18 @@ function renderSound() {
   $('#mq').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') searchMusic($('#mq').value); };
   $('#mixon').onclick = () => setMix(!mixOn);
   if (t) {
-    $('#mdb').oninput = e => e.target.nextElementSibling.textContent = e.target.value + ' dB';
     $('#ddb').oninput = e => e.target.nextElementSibling.textContent = e.target.value + ' dB';
-    $('#mdb').onchange = e => saveSound({music_db: +e.target.value});
     $('#ddb').onchange = e => saveSound({duck_db: +e.target.value});
     $('#snap').onclick = async () => { const r = await api(BASE + '/api/sound/snap', {});
       undo.push(JSON.stringify(rc.clips)); rc = r.roughcut; rebuild(); draw(); refreshOverlays(); loadFraming(); mixChanged();
       toast(r.moved ? `${r.moved} cuts now land on the beat` : 'Cuts were already on the beat (or too close to words to move)'); };
   }
+  $$('#fit button').forEach(b => b.onclick = async () => { await saveSound({fit: b.dataset.v});
+    if (t) { const tr = {...t}; delete tr.file; SND.sound.suggestions = [tr, ...(SND.sound.suggestions || []).filter(x => x.id !== t.id)];
+      await useTrack(t.id, b); } else renderSound(); });
+  $$('#every button').forEach(b => b.onclick = async () => { await saveSound({snap_every: +b.dataset.v}); if (t) $('#snap').click(); renderSound(); });
+  $$('#dflt button').forEach(b => b.onclick = async () => { await saveSound({default_audio: b.dataset.v}); await reloadSound(); });
+  bindMixer();
   $$('#trans button').forEach(b => b.onclick = async () => { await saveSound({transitions: b.dataset.v}); renderSound(); });
   $('#whoosh').onclick = async e => { const on = !e.target.classList.contains('on'); e.target.classList.toggle('on', on);
     const j = await waitJob((await api(BASE + '/api/sound/whoosh', {on})).job);
@@ -520,6 +607,39 @@ function renderSound() {
   $$('[data-fxdb]').forEach(r => r.onchange = async () => { const fx = [...SND.sound.sfx]; fx[+r.dataset.fxdb] = {...fx[+r.dataset.fxdb], db: +r.value}; await saveSound({sfx: fx}); });
   $$('[data-at]').forEach(x => x.onclick = () => seekRec(+x.dataset.at));
 }
+const STRIPS = [['voice', 'Voices & clip audio'], ['music', 'Music'], ['sfx', 'Effects'], ['master', 'Master']];
+function mixerHTML() {
+  const M = SND.mix, P = SND.eq_presets;
+  return STRIPS.map(([k, l]) => { const s = M[k], eq = s.eq;
+    return `<div class="card" style="padding:10px 12px;margin:6px 0" data-strip="${k}">
+      <div style="display:flex;align-items:center;gap:8px"><b style="flex:1;font-size:13px">${l}</b>
+        ${k !== 'master' ? `<button class="sm ${s.mute ? 'primary' : 'ghost'}" data-mute title="Mute">M</button>` : ''}
+        ${P[k] ? `<select data-preset style="width:auto;padding:3px 6px;font-size:12px">${Object.entries(P[k]).map(([n, lab]) => `<option value="${n}" ${s.preset === n ? 'selected' : ''}>${esc(lab)}</option>`).join('')}${s.preset === 'custom' ? '<option value="custom" selected>Custom</option>' : ''}</select>` : ''}</div>
+      <div class="sl">Level<input type="range" min="-24" max="12" step="0.5" value="${s.db}" data-db><b>${s.db > 0 ? '+' : ''}${s.db} dB</b></div>
+      ${eq ? `<details><summary class="help" style="cursor:pointer">EQ &amp; dynamics</summary>
+        ${[['low', 'Low (bass)', -12, 12], ['mid', 'Mid', -12, 12], ['high', 'High (air)', -12, 12]].map(([q, lab, a, b]) =>
+          `<div class="sl">${lab}<input type="range" min="${a}" max="${b}" step="0.5" value="${eq[q]}" data-eq="${q}"><b>${eq[q] > 0 ? '+' : ''}${eq[q]} dB</b></div>`).join('')}
+        <div class="sl">Mid freq<input type="range" min="300" max="6000" step="50" value="${eq.mid_f}" data-eq="mid_f"><b>${eq.mid_f} Hz</b></div>
+        <div class="sl">Compressor<input type="range" min="0" max="100" step="5" value="${eq.comp}" data-eq="comp"><b>${eq.comp}</b></div>
+        <div class="trow"><span>Low cut (rumble, wind)</span><span class="toggle ${eq.lowcut ? 'on' : ''}" data-eqt="lowcut"></span></div>
+        ${k === 'voice' ? `<div class="trow"><span>Noise reduction</span><span class="toggle ${eq.denoise ? 'on' : ''}" data-eqt="denoise"></span></div>` : ''}</details>` : ''}
+      ${k === 'master' ? `<div class="trow"><span>Loudness</span><span class="seg3" data-loud>${[['-14', 'Social −14'], ['-16', 'Web −16'], ['-23', 'Broadcast −23'], ['off', 'Off']].map(([v_, lab]) =>
+        `<button data-v="${v_}" class="${String(s.loudness) === v_ ? 'on' : ''}">${lab}</button>`).join('')}</span></div>` : ''}
+    </div>`; }).join('');
+}
+let mixSaveT = null;
+function saveMixSoon() { clearTimeout(mixSaveT); mixSaveT = setTimeout(() => saveSound({mix: SND.mix}).then(() => { if (!mixOn) setMix(true); }), 500); }
+function bindMixer() {
+  $$('[data-strip]').forEach(el => { const k = el.dataset.strip, s = SND.mix[k];
+    const mb = el.querySelector('[data-mute]'); if (mb) mb.onclick = () => { s.mute = !s.mute; mb.className = 'sm ' + (s.mute ? 'primary' : 'ghost'); saveMixSoon(); };
+    el.querySelector('[data-db]').oninput = e => { s.db = +e.target.value; e.target.nextElementSibling.textContent = (s.db > 0 ? '+' : '') + s.db + ' dB'; saveMixSoon(); };
+    const ps = el.querySelector('[data-preset]'); if (ps) ps.onchange = () => { s.preset = ps.value; Object.assign(s.eq, SND.eq_values[k][ps.value]); saveMixSoon(); renderSound(); };
+    el.querySelectorAll('[data-eq]').forEach(r => r.oninput = () => { s.eq[r.dataset.eq] = +r.value; s.preset = 'custom';
+      r.nextElementSibling.textContent = r.dataset.eq === 'mid_f' ? r.value + ' Hz' : r.dataset.eq === 'comp' ? r.value : ((+r.value > 0 ? '+' : '') + r.value + ' dB'); saveMixSoon(); });
+    el.querySelectorAll('[data-eqt]').forEach(tg => tg.onclick = () => { s.eq[tg.dataset.eqt] = !s.eq[tg.dataset.eqt]; s.preset = 'custom'; tg.classList.toggle('on'); saveMixSoon(); });
+    el.querySelectorAll('[data-loud] button').forEach(b => b.onclick = () => { s.loudness = b.dataset.v; el.querySelectorAll('[data-loud] button').forEach(x => x.classList.toggle('on', x === b)); saveMixSoon(); });
+  });
+}
 async function searchMusic(term) {
   const box = $('#mres'); if (box) box.innerHTML = '<p class="faint">Searching Epidemic Sound…</p>';
   try { await api(BASE + '/api/sound/search', {term: term || '', kind: 'music'}); await reloadSound(); }
@@ -530,7 +650,9 @@ async function useTrack(id, btn) {
   btn.disabled = true; btn.textContent = 'Fitting…';
   const j = await waitJob((await api(BASE + '/api/sound/use', {track: tr})).job);
   if (j.status === 'error') { toast(j.error); btn.disabled = false; btn.textContent = 'Use'; return; }
-  toast(`Using “${tr.title}”. Snap the cuts to its beat if you like.`); await reloadSound(); setMix(true);
+  const P2 = await api(BASE + '/api/project'); undo.push(JSON.stringify(rc.clips)); rc = P2.roughcut;
+  rebuild(); draw(); refreshOverlays(); loadFraming();
+  toast(j.moved ? `Using “${tr.title}”: ${j.moved} cuts moved onto the beat` : `Using “${tr.title}”`); await reloadSound(); mixState = 'stale'; setMix(true);
 }
 async function searchFx() {
   const q = $('#fq').value.trim(); if (!q) return; $('#fres').innerHTML = '<p class="faint">Searching…</p>';

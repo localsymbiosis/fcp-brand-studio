@@ -305,7 +305,8 @@ def auto_music(p: Project, log=print) -> dict | None:
     if sound.get("track"):  # re-run: keep the chosen music, re-time the new cut to it
         if sound.get("beats"):
             media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
-            if mu.snap_to_beats(rc, media, sound["beats"], sound.get("music_offset") or 0):
+            if mu.snap_to_beats(rc, media, sound["beats"], sound.get("music_offset") or 0,
+                                every=sound.get("snap_every") or 1):
                 p.write_json(p.roughcut_path, rc)
         return sound["track"]
     edl = render_mod.edit_list(p, rc)
@@ -320,10 +321,11 @@ def auto_music(p: Project, log=print) -> dict | None:
     if not found:
         return None
     total = edl[-1]["rec_out"]
-    track = mu.fetch_track(client, found[0], mu.music_dir(p), target_s=total + 3)
+    fit = sound.get("fit") == "fit_music"
+    track = mu.fetch_track(client, found[0], mu.music_dir(p), target_s=(total + 3) if fit else None)
     bt = mu.beat_times(mu.music_dir(p) / track["file"], track.get("bpm"))
     media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
-    moved = mu.snap_to_beats(rc, media, bt["beats"])
+    moved = mu.snap_to_beats(rc, media, bt["beats"], every=sound.get("snap_every") or 1)
     if moved:
         p.write_json(p.roughcut_path, rc)
     mu.save_sound(p, {"track": track, "beats": bt["beats"], "suggestions": found, "query": q})

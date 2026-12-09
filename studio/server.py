@@ -84,6 +84,7 @@ def run_job(jobs: dict, prefix: str, fn) -> str:
 
 def public_style(st: dict) -> dict:
     out = {k: v for k, v in st.items() if k not in ("kit_dir",)}
+    out["color"] = {**st_mod.COLOR_DEFAULT, **(st.get("color") or {})}
     if out.get("kit_data"):
         out["kit_data"] = {k: v for k, v in out["kit_data"].items() if k != "_dir"}
     return out
@@ -219,6 +220,8 @@ class Handler(BaseHTTPRequestHandler):
                                if f.suffix.lower() in (".mp4", ".mov", ".fcpxml", ".edl")])
         if path == "/api/sound":
             return self._json(sound_state(p))
+        if path == "/api/looks":
+            return self._json(p.read_json(p.root.parent / ".looks.json", []) or [])
         if path.startswith("/api/framing/"):
             from . import analyze
             aspect = path.rsplit("/", 1)[1].replace("x", ":")
@@ -262,11 +265,18 @@ class Handler(BaseHTTPRequestHandler):
                 rc = p.read_json(p.roughcut_path)
                 edl = render.edit_list(p, rc)
                 total = edl[-1]["rec_out"] if edl else None
+                snd = music.load_sound(p)
+                fit = snd.get("fit") == "fit_music"
                 t = music.fetch_track(music.Epidemic(), track, music.music_dir(p),
-                                      target_s=(total + 3) if total else None)
+                                      target_s=(total + 3) if (total and fit) else None)
                 bt = music.beat_times(music.music_dir(p) / t["file"], t.get("bpm"))
                 music.save_sound(p, {"track": t, "beats": bt["beats"], "music_offset": 0.0, "music": True})
-                return {"track": t}
+                moved = 0
+                if not fit and rc:  # the music leads: move every cut onto its beat
+                    media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
+                    moved = music.snap_to_beats(rc, media, bt["beats"], 0.0, every=snd.get("snap_every") or 1)
+                    p.write_json(p.roughcut_path, rc)
+                return {"track": t, "moved": moved}
             return self._json({"job": run_job(self.jobs, "music", fetch)})
         if path == "/api/sound/sfx":
             sfx, at = data["sfx"], float(data.get("at", 0))
@@ -299,7 +309,8 @@ class Handler(BaseHTTPRequestHandler):
             hist = p.work / "roughcut_history"
             hist.mkdir(parents=True, exist_ok=True)
             shutil.copy(p.roughcut_path, hist / f"{time.strftime('%Y%m%d-%H%M%S')}.json")
-            moved = music.snap_to_beats(rc, media, snd.get("beats") or [], snd.get("music_offset") or 0)
+            moved = music.snap_to_beats(rc, media, snd.get("beats") or [], snd.get("music_offset") or 0,
+                                        every=int(data.get("every") or snd.get("snap_every") or 1))
             p.write_json(p.roughcut_path, rc)
             return self._json({"moved": moved, "roughcut": rc, "stats": summarize(rc)})
         if path == "/api/sound/mix":
@@ -369,6 +380,13 @@ class Handler(BaseHTTPRequestHandler):
                         self.jobs[job] = {"status": "error", "error": str(e)[-600:]}
                 threading.Thread(target=work_export, daemon=True).start()
                 return self._json({"job": job})
+            if path == "/api/looks":
+                f = p.root.parent / ".looks.json"
+                looks = [x for x in (p.read_json(f, []) or []) if x["name"] != data.get("name")]
+                if data.get("color") is not None and data.get("name"):
+                    looks.append({"name": str(data["name"])[:40], "color": data["color"]})
+                p.write_json(f, looks)
+                return self._json(looks)
             if path.startswith("/api/sound"):
                 return self.sound_post(p, path, data)
             if path == "/api/reveal":
@@ -418,7 +436,10 @@ def sound_state(p: Project) -> dict:
         for x in music.plan_audio(p, edl, rc, snd, voice_ok=bool(caps.get("isolate"))):
             modes[x["clip"]] = x["mode"]
     all_events = [e for v in events.values() for e in v["events"]]
-    return {"sound": snd, "epidemic": bool(music.get_key()), "key_link": music.KEY_LINK, "caps": caps,
+    return {"sound": snd, "mix": music.mix_settings(snd),
+            "eq_presets": {k: {n: v[0] for n, v in d.items()} for k, d in music.EQ_PRESETS.items()},
+            "eq_values": {k: {n: {**music.EQ_FLAT, **v[1]} for n, v in d.items()} for k, d in music.EQ_PRESETS.items()},
+            "epidemic": bool(music.get_key()), "key_link": music.KEY_LINK, "caps": caps,
             "events": events, "modes": modes, "sfx_ideas": music.sfx_ideas(all_events),
             "formats": p.brief.get("formats") or ["16:9"],
             "query": snd.get("query") or music.music_query(p.brief)}

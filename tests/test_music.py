@@ -180,3 +180,25 @@ def test_mix_and_export_with_music(project, tmp_path):
     vid = render.render_final(project, dict(st, end_card=False), {"resolution": "720", "quality": "standard"},
                               log=lambda *_: None)
     assert dur(vid) == pytest.approx(edl[-1]["rec_out"], abs=0.6)
+
+
+def test_mute_all_eq_and_colour_export(project, tmp_path):
+    rc = project.read_json(project.roughcut_path)
+    mdir = music.music_dir(project)
+    mdir.mkdir(parents=True, exist_ok=True)
+    make_beat_track(mdir / "t.wav", seconds=60)
+    mix = {"voice": {"preset": "clarity", "eq": {**music.EQ_FLAT, **music.EQ_PRESETS["voice"]["clarity"][1]}},
+           "music": {"db": -3, "eq": {**music.EQ_FLAT, "low": 3}}, "master": {"loudness": "-14"}}
+    music.save_sound(project, {"track": {"id": "t", "title": "T", "file": "t.wav"}, "default_audio": "mute",
+                               "mix": mix, "clip_audio": {}, "sfx": []})
+    edl = render.edit_list(project, rc)
+    plan = music.plan_audio(project, edl, rc, music.load_sound(project), voice_ok=False)
+    assert {p["mode"] for p in plan} == {"mute"}
+    out = music.build_mix(project, edl, rc, music.load_sound(project), tmp_path / "mix.wav", final=True)
+    assert dur(out) == pytest.approx(edl[-1]["rec_out"], abs=0.2)
+    styles.save_style(project, {"color": {"exposure": 0.5, "temperature": 0.5, "saturation": 1.2,
+                                          "lift": {"x": 0.2, "y": 0, "l": 0}}})
+    st = styles.project_style(project, styles.Kits(tmp_path / "lib"))
+    vid = render.render_final(project, dict(st, end_card=False), {"resolution": "720", "quality": "standard"},
+                              log=lambda *_: None)
+    assert dur(vid) == pytest.approx(edl[-1]["rec_out"], abs=0.6)

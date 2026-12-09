@@ -337,13 +337,16 @@ def beat_times(path: Path, bpm: float | None = None, sr: int = 22050) -> dict:
 
 
 def snap_to_beats(rc: dict, media: dict, beats: list[float], music_offset: float = 0.0,
-                  max_shift: float = 0.35) -> int:
+                  max_shift: float | None = None, every: int = 1) -> int:
     """Nudge each cut onto the nearest music beat by lengthening or
     shortening the end of the piece before it, never clipping a word or
     repeating footage. Returns how many cuts moved."""
     if len(beats) < 2:
         return 0
-    grid = np.array(beats) - music_offset
+    period = float(np.median(np.diff(beats)))
+    grid = np.array(beats[::max(1, every)]) - music_offset
+    if max_shift is None:  # anything up to half a grid step: every cut can land on the grid
+        max_shift = period * max(1, every) * 0.55
     moved = 0
     rec = 0.0
     enabled = [c for c in rc["clips"] if c.get("enabled")]
@@ -385,12 +388,72 @@ DEFAULT_SOUND = {
     "clip_audio": {},       # clip id -> "original" | "voice" | "mute"
     "default_audio": "auto",  # auto: speech kept (voice only if there's music under it), b-roll muted
     "sfx": [],              # [{id, title, file, at (timeline s), db}]
+    "fit": "cut_to_music",  # cut_to_music: the song plays whole and cuts land on its beat; fit_music: song edited to the cut
+    "snap_every": 1,        # cut on every beat (1), every 2 beats or every bar (4)
     "transitions": "cut",   # cut | dip (short dip to black on the beat at camera changes)
     "whoosh": False,        # a soft whoosh at each new question
     "whoosh_file": None,
+    "mix": {},              # channel strips: voice / music / sfx / master (see MIX_DEFAULT)
     "suggestions": [],      # last music search results
     "query": "",
 }
+
+
+EQ_FLAT = {"lowcut": False, "low": 0.0, "mid": 0.0, "mid_f": 2500, "high": 0.0, "comp": 0, "denoise": False}
+MIX_DEFAULT = {
+    "voice": {"db": 0.0, "mute": False, "preset": "flat", "eq": dict(EQ_FLAT)},
+    "music": {"db": 0.0, "mute": False, "preset": "flat", "eq": dict(EQ_FLAT)},
+    "sfx": {"db": 0.0, "mute": False},
+    "master": {"db": 0.0, "loudness": "-14", "limiter": True},
+}
+EQ_PRESETS = {
+    "voice": {
+        "flat": ("Flat", {}),
+        "clarity": ("Voice clarity", {"lowcut": True, "low": -2, "mid": 3, "mid_f": 3000, "high": 2, "comp": 40}),
+        "warm": ("Warm & close", {"lowcut": True, "low": 3, "mid": -1, "mid_f": 800, "high": -1, "comp": 35}),
+        "podcast": ("Broadcast", {"lowcut": True, "low": 2, "mid": 2, "mid_f": 2500, "high": 3, "comp": 65}),
+        "outdoor": ("Outdoor / wind", {"lowcut": True, "low": -6, "mid": 2, "mid_f": 2800, "high": 0, "comp": 40, "denoise": True}),
+        "noisy": ("Noisy room", {"lowcut": True, "low": -3, "mid": 2, "mid_f": 2200, "high": -2, "comp": 30, "denoise": True}),
+        "phone": ("Telephone", {"lowcut": True, "low": -12, "mid": 6, "mid_f": 1500, "high": -12, "comp": 50}),
+    },
+    "music": {
+        "flat": ("Flat", {}),
+        "under_voice": ("Make room for voices", {"low": 0, "mid": -4, "mid_f": 2500, "high": -1}),
+        "punchy": ("Punchy", {"low": 4, "mid": -1, "mid_f": 500, "high": 2, "comp": 40}),
+        "warm": ("Warm", {"low": 2, "mid": 0, "high": -3}),
+        "bright": ("Bright & airy", {"low": -2, "mid": 0, "high": 4}),
+        "lofi": ("Lo-fi", {"lowcut": True, "low": -4, "mid": 2, "mid_f": 1200, "high": -8}),
+    },
+}
+
+
+def mix_settings(sound: dict) -> dict:
+    m = {k: {**v, **({"eq": dict(v["eq"])} if "eq" in v else {})} for k, v in MIX_DEFAULT.items()}
+    for k, v in (sound.get("mix") or {}).items():
+        if k in m:
+            m[k].update({kk: vv for kk, vv in v.items() if kk != "eq"})
+            if "eq" in v and "eq" in m[k]:
+                m[k]["eq"].update(v["eq"])
+    return m
+
+
+def eq_chain(eq: dict) -> list[str]:
+    f = []
+    if eq.get("lowcut"):
+        f.append("highpass=f=80:poles=2")
+    if eq.get("denoise"):
+        f.append("afftdn=nr=12:nf=-40")
+    if abs(eq.get("low", 0)) > 0.05:
+        f.append(f"bass=g={eq['low']:.1f}:f=120:w=0.7")
+    if abs(eq.get("mid", 0)) > 0.05:
+        f.append(f"equalizer=f={int(eq.get('mid_f', 2500))}:t=q:w=1.0:g={eq['mid']:.1f}")
+    if abs(eq.get("high", 0)) > 0.05:
+        f.append(f"treble=g={eq['high']:.1f}:f=7000:w=0.7")
+    c = float(eq.get("comp", 0) or 0)
+    if c > 0:  # 0..100 -> gentle to firm levelling
+        f.append(f"acompressor=threshold={0.25 - 0.2 * c / 100:.3f}:ratio={1.5 + 4.5 * c / 100:.2f}:"
+                 f"attack=10:release=180:makeup={1 + 1.5 * c / 100:.2f}")
+    return f
 
 
 def sound_path(project: Project) -> Path:
@@ -419,6 +482,8 @@ def music_dir(project: Project) -> Path:
 def clip_mode(sound: dict, clip: dict, music_ratio: float | None, voice_ok: bool) -> str:
     """How a clip's own audio is used under the new music."""
     mode = (sound.get("clip_audio") or {}).get(clip["id"])
+    if mode not in ("original", "voice", "mute"):
+        mode = sound.get("default_audio")
     if mode in ("original", "voice", "mute"):
         return mode if (mode != "voice" or voice_ok) else "original"
     speaks = any(not w.get("filler") for w in clip.get("words") or [])
@@ -515,17 +580,22 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt",
                         "-c", "pcm_s16le", str(dlg)], check=True, capture_output=True, cwd=td)
         length = total + tail
+        mx = mix_settings(sound)
+        vo, mu_, fx_, ma = mx["voice"], mx["music"], mx["sfx"], mx["master"]
         inputs = ["-i", str(dlg)]
-        fc = [f"[0:a]apad=whole_dur={length:.3f}[d]"]
+        vchain = ",".join([*eq_chain(vo["eq"]), f"volume={-120 if vo['mute'] else vo['db']}dB"])
+        fc = [f"[0:a]{vchain},apad=whole_dur={length:.3f}[d]"]
         mixes = ["[d]"]
         track = sound.get("track")
         mfile = music_dir(project) / track["file"] if track and track.get("file") else None
-        if sound.get("music", True) and mfile and mfile.exists():
+        if sound.get("music", True) and not mu_["mute"] and mfile and mfile.exists():
             inputs += ["-i", str(mfile)]
             off = float(sound.get("music_offset") or 0)
             fc.append(f"[1:a]atrim=start={off:.3f},asetpts=PTS-STARTPTS,aresample={sr},"
                       f"apad=whole_dur={length:.3f},atrim=end={length:.3f},"
-                      f"afade=t=out:st={max(0, length - 2.5):.3f}:d=2.5,volume={sound.get('music_db', -14)}dB[m]")
+                      f"afade=t=out:st={max(0, length - 2.5):.3f}:d=2.5,"
+                      + "".join(x + "," for x in eq_chain(mu_["eq"]))
+                      + f"volume={float(sound.get('music_db', -14)) + mu_['db']}dB[m]")
             # duck the music while people talk (dialogue drives a compressor on the music)
             duck = abs(float(sound.get("duck_db", -10)))
             ratio = max(1.5, min(20, 10 ** (duck / 20) * 2))
@@ -540,16 +610,21 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
                 effects.append({"file": sound["whoosh_file"], "at": max(0.0, t - 0.35), "db": -12})
         for fx in effects:
             f = music_dir(project) / fx["file"]
-            if not f.exists():
+            if not f.exists() or fx_["mute"]:
                 continue
             inputs += ["-i", str(f)]
             ms = int(float(fx.get("at", 0)) * 1000)
-            fc.append(f"[{n_in}:a]aresample={sr},volume={fx.get('db', -8)}dB,adelay={ms}|{ms},"
+            fc.append(f"[{n_in}:a]aresample={sr},volume={float(fx.get('db', -8)) + fx_['db']}dB,adelay={ms}|{ms},"
                       f"apad=whole_dur={length:.3f}[x{n_in}]")
             mixes.append(f"[x{n_in}]")
             n_in += 1
+        master = [f"volume={ma['db']}dB"]
+        if final and ma.get("loudness") not in (None, "off", ""):
+            master.append(f"loudnorm=I={float(ma['loudness']):.0f}:TP=-1.5:LRA=11")
+        if ma.get("limiter", True):
+            master.append("alimiter=limit=0.95")
         fc.append(f"{''.join(mixes)}amix=inputs={len(mixes)}:normalize=0:duration=first,"
-                  f"alimiter=limit=0.95,atrim=end={length:.3f}[out]")
+                  f"{','.join(master)},aresample={sr},atrim=end={length:.3f}[out]")
         cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(fc), "-map", "[out]",
                "-ac", "2", "-ar", str(sr), "-c:a", "pcm_s16le", str(out)]
         r = subprocess.run(low_priority(cmd), capture_output=True, text=True)
