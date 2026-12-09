@@ -1,0 +1,86 @@
+"""Stage 2a: transcription with word timings (faster-whisper; mlx-whisper on
+Apple Silicon when installed and requested)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from .project import Project
+
+# Whisper silently drops disfluencies unless primed to keep them.
+FILLER_PROMPT = "Umm, so, uh, let me think, like, hmm. Okay, well, uh, here's what I, um, think."
+
+
+def _faster_whisper(wav: Path, model: str, language: str | None) -> dict:
+    from faster_whisper import WhisperModel
+
+    wm = WhisperModel(model, device="auto", compute_type="int8")
+    segs, info = wm.transcribe(str(wav), language=language, word_timestamps=True,
+                               initial_prompt=FILLER_PROMPT, vad_filter=False,
+                               condition_on_previous_text=False)
+    words, segments = [], []
+    for s in segs:
+        segments.append({"s": round(s.start, 3), "e": round(s.end, 3), "text": s.text.strip()})
+        for w in s.words or []:
+            words.append({"w": w.word.strip(), "s": round(w.start, 3), "e": round(w.end, 3),
+                          "p": round(w.probability, 3)})
+    return {"language": info.language, "words": words, "segments": segments}
+
+
+def _mlx_whisper(wav: Path, model: str, language: str | None) -> dict:
+    import mlx_whisper  # type: ignore
+
+    repo = model if "/" in model else f"mlx-community/whisper-{model}-mlx"
+    out = mlx_whisper.transcribe(str(wav), path_or_hf_repo=repo, word_timestamps=True,
+                                 language=language, initial_prompt=FILLER_PROMPT,
+                                 condition_on_previous_text=False)
+    words, segments = [], []
+    for s in out["segments"]:
+        segments.append({"s": round(s["start"], 3), "e": round(s["end"], 3), "text": s["text"].strip()})
+        for w in s.get("words", []):
+            words.append({"w": w["word"].strip(), "s": round(w["start"], 3), "e": round(w["end"], 3),
+                          "p": round(w.get("probability", 1.0), 3)})
+    return {"language": out.get("language"), "words": words, "segments": segments}
+
+
+BACKENDS = {"faster-whisper": _faster_whisper, "mlx": _mlx_whisper}
+
+
+def transcribe(project: Project, model: str = "small", backend: str = "faster-whisper",
+               language: str | None = None, force: bool = False, log=print,
+               engine=None) -> dict[str, dict]:
+    """Transcribe every raw clip. A camera clip with synced external audio is
+    transcribed from the clean audio and its timings shifted into camera time.
+    `engine(wav_path) -> {"words": [...], "segments": [...]}` overrides the
+    backend (used by tests)."""
+    media = project.read_json(project.media_index_path, []) or []
+    by_id = {m["id"]: m for m in media}
+    run = engine or (lambda wav: BACKENDS[backend](wav, model, language))
+    project.set_stage("transcribe", "running")
+    results = {}
+    for m in media:
+        if m["role"] != "raw":
+            continue
+        if m["kind"] == "audio" and m.get("synced_to"):
+            continue  # transcribed via its camera clip
+        if not m.get("wav"):
+            continue
+        out_path = project.transcript_path(m["id"])
+        if out_path.exists() and not force:
+            results[m["id"]] = project.read_json(out_path)
+            continue
+        src_wav, offset = m["wav"], 0.0
+        sync = m.get("synced_audio")
+        if sync and sync["media"] in by_id:
+            src_wav, offset = by_id[sync["media"]]["wav"], sync["offset"]
+        log(f"transcribe {m['path']}" + (f" (clean audio, {offset:+.3f}s)" if offset else ""))
+        tr = run(project.root / src_wav)
+        if offset:
+            for w in tr["words"]:
+                w["s"], w["e"] = round(w["s"] + offset, 3), round(w["e"] + offset, 3)
+            for s in tr["segments"]:
+                s["s"], s["e"] = round(s["s"] + offset, 3), round(s["e"] + offset, 3)
+        tr.update(media=m["id"], source_audio=src_wav, offset=offset)
+        project.write_json(out_path, tr)
+        results[m["id"]] = tr
+    project.set_stage("transcribe", "done", count=len(results))
+    return results
