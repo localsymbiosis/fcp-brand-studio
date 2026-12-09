@@ -61,7 +61,8 @@
   .clip { background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 11px; padding: 9px 11px; margin: 7px 0; }
   .clip.off { opacity: .45; } .clip.current { border-color: rgba(179,172,217,.6); background: rgba(179,172,217,.06); }
   .clip .meta { display: flex; gap: 7px; align-items: center; font-size: 11.5px; color: var(--dim); margin-bottom: 4px; flex-wrap: wrap; }
-  .clip .meta .grow { flex: 1; } .clip .meta button { padding: 1px 7px; font-size: 11px; }
+  .clip .meta .grow { flex: 1; } .clip .meta .fn { min-width: 0; max-width: 14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .clip .meta .mv { display: inline-flex; gap: 2px; margin-left: auto; } .clip .meta button { padding: 1px 7px; font-size: 11px; }
   .clip input[type=checkbox] { accent-color: var(--lav); }
   .w { cursor: pointer; border-radius: 3px; padding: 0 1px; font-size: 13.5px; }
   .w:hover { background: rgba(255,255,255,.08); }
@@ -78,7 +79,8 @@
   .note .t { color: var(--lav-hi); font-variant-numeric: tabular-nums; margin-right: 6px; }
   footer { border-top: 1px solid var(--line); background: rgba(8,8,10,.6); }
   #tlwrap { overflow-x: auto; overflow-y: hidden; }
-  canvas { display: block; cursor: pointer; }
+  #tlspace { height: 118px; min-width: 100%; }
+  #tl { display: block; position: sticky; left: 0; height: 118px; cursor: pointer; }
   .toolbar { display: flex; align-items: center; gap: 6px; padding: 8px 16px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
   .toolbar .tool { flex-direction: column; gap: 3px; padding: 6px 10px; font-size: 11px; color: var(--dim); background: transparent; border-color: transparent; }
   .toolbar .tool:hover { color: var(--text); background: rgba(255,255,255,.05); }
@@ -90,6 +92,22 @@
   .notein { display: flex; gap: 6px; align-items: center; flex: 1; min-width: 220px; max-width: 480px; }
   .notein input { padding: 7px 10px; }
   #save { color: var(--faint); font-size: 12px; min-width: 50px; }
+  .transport { flex-wrap: wrap; row-gap: 6px; }
+  .transport .scrub { min-width: 120px; }
+  @media (max-width: 1180px) {
+    main { grid-template-columns: 68px minmax(0, 1fr) minmax(280px, 330px); }
+    nav.rail button { width: 56px; }
+    #stats { display: none; }
+    .notein { min-width: 160px; }
+  }
+  @media (max-width: 860px) {
+    body { height: auto; min-height: 100vh; overflow: auto; grid-template-rows: 60px auto auto; }
+    main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
+    nav.rail { flex-direction: row; justify-content: center; border-right: 0; border-bottom: 1px solid var(--line); padding: 6px; overflow-x: auto; }
+    .viewer { flex: none; height: 56vw; max-height: 60vh; }
+    aside { border-left: 0; border-top: 1px solid var(--line); max-height: 70vh; }
+    .notein { order: 10; min-width: 100%; max-width: none; }
+  }
 </style>
 </head>
 <body>
@@ -120,7 +138,7 @@
   <aside><div class="ph" id="ph"></div><div class="pb" id="pb"></div></aside>
 </main>
 <footer>
-  <div id="tlwrap"><canvas id="tl" height="118"></canvas></div>
+  <div id="tlwrap"><div id="tlspace"><canvas id="tl"></canvas></div></div>
   <div class="toolbar">
     <div class="grp"><span class="lbl">Start</span><button class="mini" data-trim="in:-0.1">−</button><button class="mini" data-trim="in:0.1">+</button>
       <span class="lbl" style="margin-left:8px">End</span><button class="mini" data-trim="out:-0.1">−</button><button class="mini" data-trim="out:0.1">+</button></div>
@@ -174,7 +192,7 @@ async function loadStyle() {
   const r = await api(BASE + '/api/style'); STYLE = r.style; GRADES = r.grades; KITS = r.kits;
   applyKitFonts(STYLE.kit_data); applyLook();
 }
-async function refreshOverlays() { try { OV = await api(BASE + '/api/overlays'); lastCap = lastTitle = null; } catch { } }
+async function refreshOverlays() { try { OV = await api(BASE + '/api/overlays'); lastCap = lastTitle = null; dirty = true; } catch { } }
 function qColor(qid) { const i = rc.questions.findIndex(q => q.id === qid); return i < 0 ? '#6d6b76' : QCOL[i % QCOL.length]; }
 
 function rebuild() {
@@ -187,7 +205,8 @@ function rebuild() {
   $('#stats').textContent = `${enabled} of ${rc.clips.length} clips · ${fmt(raw)} → ${fmt(total)}`;
   $('#approve').textContent = rc.approved ? '✓ Approved' : 'Approve rough cut';
   $('#approve').style.color = rc.approved ? 'var(--ok)' : '';
-  const tl = $('#tl'); tl.width = Math.max(document.documentElement.clientWidth, Math.ceil(total * scale) + 40);
+  $('#tlspace').style.width = (Math.ceil(total * scale) + 60) + 'px';
+  sizeTL(); dirty = true;
 }
 function change(fn) {
   undo.push(JSON.stringify(rc.clips)); if (undo.length > 200) undo.shift();
@@ -220,7 +239,7 @@ async function loadFraming() {
 }
 function targetAR() { return ASPECT === 'source' ? srcAR : ARS[ASPECT]; }
 function layoutVideo() {
-  const t = targetAR(); $('#stage').style.setProperty('--ar', t);
+  const t = targetAR(); $('#stage').style.setProperty('--ar', t); dirty = true;
   $('#viewer').classList.toggle('tall', t < 1);
   v.style.top = '0'; v.style.left = '0'; v.style.width = '100%'; v.style.height = '100%';
   if (t < srcAR - 0.01) { v.style.width = (srcAR / t * 100) + '%'; frameVideo(); }
@@ -263,7 +282,8 @@ function togglePlay() {
   if (playing) { if (recNow() >= total - 0.05) seekRec(0); v.play(); } else v.pause();
   if (mixOn) { if (playing) { mixAudio.currentTime = recNow(); mixAudio.play().catch(() => {}); } else mixAudio.pause(); }
 }
-let advancing = false;
+let advancing = false, lastTick = -1, dirty = true;
+const TC = $('#tc'), SCRUB = $('#scrubfill');
 async function tick() {
   const s = seq[cur];
   if (s && playing && !advancing && v.currentTime >= s.out - 0.015) {
@@ -276,9 +296,12 @@ async function tick() {
     advancing = false;
   }
   const t = recNow();
-  $('#tc').textContent = fmt(t) + ' / ' + fmt(total);
-  $('#scrubfill').style.width = (total ? t / total * 100 : 0) + '%';
-  highlight(); overlays(t); draw(); frameVideo(); syncMix(t);
+  if (playing || dirty || t !== lastTick) {  // idle when paused: no redraws, no layout work
+    lastTick = t; dirty = false;
+    TC.textContent = fmt(t) + ' / ' + fmt(total);
+    SCRUB.style.width = (total ? t / total * 100 : 0) + '%';
+    highlight(); overlays(t); draw(); frameVideo(); syncMix(t);
+  }
   requestAnimationFrame(tick);
 }
 $('#scrub').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); seekRec((e.clientX - r.left) / r.width * total); };
@@ -321,7 +344,7 @@ function applyLook() {
   C.style.bottom = cap.position === 'top' ? 'auto' : cap.position === 'middle' ? '42%' : (tall ? '22%' : '8%'); C.style.top = cap.position === 'top' ? (tall ? '14%' : '8%') : 'auto';
   T.style.fontSize = (4.2 * (tall ? 1.2 : 1)) + 'cqmin'; T.style.bottom = (k?.captions?.position || 'bottom') === 'bottom' ? (tall ? '36%' : '24%') : (tall ? '14%' : '10%');
   C.dataset.box = cap.style === 'box' ? 1 : ''; C.dataset.upper = cap.uppercase ? 1 : ''; C.dataset.hl = cap.highlight ? 1 : '';
-  C._c = c; lastCap = null;
+  C._c = c; lastCap = null; dirty = true;
 }
 let lastCap = null, lastTitle = null;
 function overlays(t) {
@@ -369,9 +392,9 @@ function renderClips() {
     const objs = (c.objectives || []).map(id => { const o = rc.objectives.find(o => o.id === id); return `<span class="chip">${esc(o ? o.label : id)}</span>`; }).join('');
     const tag = c.best ? '<span class="chip lav">★ best answer</span>' : (!c.enabled && c.score != null && c.kind !== 'question' ? '<span class="chip" title="Not in the cut. Tick the box to use it.">alternate</span>' : '');
     el.innerHTML = `<div class="meta"><input type="checkbox" ${c.enabled ? 'checked' : ''} title="Include this clip">
-      ${c.kind === 'question' ? '<span>question</span>' : ''}<span>${esc(media[c.media]?.path?.split('/').pop() || c.media)}</span>
+      ${c.kind === 'question' ? '<span>question</span>' : ''}<span class="fn" title="${esc(media[c.media]?.path || '')}">${esc(media[c.media]?.path?.split('/').pop() || c.media)}</span>
       <span>${fmt(dur)}</span>${tag}${objs}<span class="grow"></span>
-      <button class="ghost" data-mv="-1" title="Move up">▲</button><button class="ghost" data-mv="1" title="Move down">▼</button></div><div class="words"></div>`;
+      <span class="mv"><button class="ghost" data-mv="-1" title="Move up">▲</button><button class="ghost" data-mv="1" title="Move down">▼</button></span></div><div class="words"></div>`;
     const wbox = el.querySelector('.words');
     const evs = (SND?.events?.[c.media]?.events || []).filter(e => e.e > c.start && e.s < c.end);
     let ei = 0;
@@ -394,7 +417,7 @@ function renderClips() {
       [rc.clips[ci], rc.clips[j]] = [rc.clips[j], rc.clips[ci]]; }));
     box.appendChild(el);
   });
-  lastHl = null;
+  lastHl = null; dirty = true;
 }
 $('#pb').addEventListener('click', e => {
   const sp = e.target.closest('.w'); if (!sp) return;
@@ -694,7 +717,14 @@ function renderNotes() {
 }
 
 // --- timeline ----------------------------------------------------------------
-const tl = $('#tl'), ctx = tl.getContext('2d');
+const tl = $('#tl'), ctx = tl.getContext('2d'), tlwrap = $('#tlwrap');
+let tlW = 0;
+function sizeTL() {  // canvas is only as wide as the visible strip; the spacer gives the scroll width
+  const dpr = window.devicePixelRatio || 1, w = tlwrap.clientWidth;
+  if (w !== tlW || tl.width !== Math.round(w * dpr)) { tlW = w; tl.style.width = w + 'px'; tl.width = Math.round(w * dpr); tl.height = Math.round(118 * dpr); }
+}
+new ResizeObserver(() => { sizeTL(); draw(); }).observe(tlwrap);
+const tlX = e => e.offsetX + tlwrap.scrollLeft;  // pointer → timeline x
 const X = t => 20 + t * scale;
 const thumbs = {};
 function thumbImg(mid, t) {
@@ -704,11 +734,14 @@ function thumbImg(mid, t) {
 }
 function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
 function draw() {
-  const W = tl.width, H = tl.height; ctx.clearRect(0, 0, W, H);
+  if (!rc) return;
+  const dpr = tl.width / Math.max(1, tlW), view0 = tlwrap.scrollLeft, view1 = view0 + tlW;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, tl.width, tl.height);
+  ctx.setTransform(dpr, 0, 0, dpr, -view0 * dpr, 0);
   ctx.fillStyle = '#5d5b66'; ctx.font = '10px -apple-system, system-ui';
   const step = scale > 60 ? 1 : scale > 15 ? 5 : scale > 5 ? 15 : 60;
-  for (let t = 0; t <= total; t += step) { ctx.fillRect(X(t), 2, 1, 5); ctx.fillText(fmt(t).replace(/\.\d$/, ''), X(t) + 3, 11); }
-  const view0 = $('#tlwrap').scrollLeft, view1 = view0 + $('#tlwrap').clientWidth;
+  for (let t = Math.max(0, Math.floor((view0 - 60) / scale / step) * step); t <= total && X(t) < view1; t += step) {
+    ctx.fillRect(X(t), 2, 1, 5); ctx.fillText(fmt(t).replace(/\.\d$/, ''), X(t) + 3, 11); }
   let lastCi = -1;
   seq.forEach((s, i) => {
     const x0 = X(s.rec), x1 = X(s.rec + s.out - s.in), c = rc.clips[s.ci], w = Math.max(1, x1 - x0 - 1);
@@ -716,7 +749,7 @@ function draw() {
     ctx.save(); rr(x0, 16, w, 44, 5); ctx.clip();
     ctx.fillStyle = '#1d1c22'; ctx.fillRect(x0, 16, w, 44);
     const tw = 78;
-    for (let x = x0; x < x1; x += tw) { const st = Math.floor(s.in + (x - x0) / scale); const im = thumbImg(s.media, st);
+    for (let x = x0 + Math.max(0, Math.floor((view0 - x0) / tw)) * tw; x < Math.min(x1, view1); x += tw) { const st = Math.floor(s.in + (x - x0) / scale); const im = thumbImg(s.media, st);
       if (im) ctx.drawImage(im, x, 16, tw, 44); }
     if (i !== cur) { ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(x0, 16, w, 44); }
     ctx.restore();
@@ -724,7 +757,7 @@ function draw() {
     const pk = peaks[s.media];
     ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.fillRect(x0, 66, w, 34);
     if (pk) { ctx.fillStyle = i === cur ? 'rgba(198,192,230,.9)' : 'rgba(160,150,220,.55)';
-      for (let x = x0; x < x1 - 1; x++) { const st = s.in + (x - x0) / scale, k = Math.floor(st * pk.rate);
+      for (let x = Math.max(x0, view0), xe = Math.min(x1 - 1, view1); x < xe; x++) { const st = s.in + (x - x0) / scale, k = Math.floor(st * pk.rate);
         const a = (pk.data[k] || 0) / 255 * 15; ctx.fillRect(x, 83 - a, 1, Math.max(1, a * 2)); } }
     if (s.ci !== lastCi) { ctx.fillStyle = qColor(c.question_id); ctx.fillRect(x0, 104, Math.min(w, 40), 2);
       ctx.fillStyle = '#8e8c98'; ctx.fillText((c.question_id || '·') + (c.kind === 'question' ? ' ?' : ''), x0 + 2, 116); lastCi = s.ci; }
@@ -742,7 +775,7 @@ function draw() {
   const px = X(recNow()); ctx.fillStyle = '#fff'; ctx.fillRect(px - 1, 12, 2, 92);
   ctx.beginPath(); ctx.arc(px, 12, 4, 0, Math.PI * 2); ctx.fill();
 }
-$('#tlwrap').addEventListener('scroll', () => draw());
+tlwrap.addEventListener('scroll', () => draw(), {passive: true});
 let drag = null;
 function hitEdge(x) {
   for (let i = 0; i < seq.length; i++) { const s = seq[i];
@@ -750,14 +783,14 @@ function hitEdge(x) {
     if (Math.abs(x - X(s.rec + s.out - s.in)) < 5) return {i, edge: 'out'}; }
   return null;
 }
-tl.addEventListener('mousemove', e => { if (!drag) tl.style.cursor = e.offsetY > 14 && e.offsetY < 62 && hitEdge(e.offsetX) ? 'ew-resize' : 'pointer'; });
+tl.addEventListener('mousemove', e => { if (!drag) tl.style.cursor = e.offsetY > 14 && e.offsetY < 62 && hitEdge(tlX(e)) ? 'ew-resize' : 'pointer'; });
 tl.addEventListener('mousedown', e => {
-  const h = e.offsetY > 14 && e.offsetY < 62 ? hitEdge(e.offsetX) : null;
-  if (h) { const s = seq[h.i]; drag = {...h, x: e.offsetX, ci: s.ci, pi: s.pi, orig: [...rc.clips[s.ci].pieces[s.pi]], snap: JSON.stringify(rc.clips)}; }
-  else seekRec((e.offsetX - 20) / scale);
+  const h = e.offsetY > 14 && e.offsetY < 62 ? hitEdge(tlX(e)) : null;
+  if (h) { const s = seq[h.i]; drag = {...h, x: tlX(e), ci: s.ci, pi: s.pi, orig: [...rc.clips[s.ci].pieces[s.pi]], snap: JSON.stringify(rc.clips)}; }
+  else seekRec((tlX(e) - 20) / scale);
 });
 window.addEventListener('mousemove', e => { if (!drag) return;
-  const dx = (e.clientX - tl.getBoundingClientRect().left - drag.x) / scale;
+  const dx = (e.clientX - tl.getBoundingClientRect().left + tlwrap.scrollLeft - drag.x) / scale;
   setEdge(drag.ci, drag.pi, drag.edge, drag.edge === 'in' ? drag.orig[0] + dx : drag.orig[1] + dx);
   rebuild(); draw(); });
 window.addEventListener('mouseup', () => { if (!drag) return;

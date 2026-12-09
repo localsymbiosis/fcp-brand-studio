@@ -55,6 +55,9 @@ def peaks(p: Project, mid: str, rate: int = 100) -> dict:
     return out
 
 
+_THUMB_SLOTS = threading.BoundedSemaphore(2)  # at most two ffmpeg frame grabs at once (keeps fans quiet)
+
+
 def thumb(p: Project, mid: str, t: float) -> Path | None:
     """Small JPEG frame for the filmstrip, cached per second of source."""
     t = max(0, int(t))
@@ -66,8 +69,14 @@ def thumb(p: Project, mid: str, t: float) -> Path | None:
         return None
     out.parent.mkdir(parents=True, exist_ok=True)
     import subprocess
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(t), "-i", str(p.root / (m.get("proxy") or m["path"])),
-                    "-frames:v", "1", "-vf", "scale=-2:72", "-q:v", "6", str(out)], capture_output=True)
+    with _THUMB_SLOTS:
+        if out.exists():  # another request made it while this one waited
+            return out
+        tmp = out.with_suffix(".part.jpg")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-threads", "1", "-ss", str(t), "-i", str(p.root / (m.get("proxy") or m["path"])),
+                        "-frames:v", "1", "-vf", "scale=-2:72", "-q:v", "6", str(tmp)], capture_output=True)
+        if tmp.exists():
+            tmp.replace(out)  # never serve a half-written frame
     return out if out.exists() else None
 
 
@@ -114,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}")
 
-    def _file(self, path: Path):
+    def _file(self, path: Path, cache: int = 0):
         if not path.is_file():
             return self._json({"error": "not found"}, 404)
         size = path.stat().st_size
@@ -125,15 +134,23 @@ class Handler(BaseHTTPRequestHandler):
             if m.group(1):
                 start = int(m.group(1))
                 end = int(m.group(2)) if m.group(2) else size - 1
-            else:
-                start = size - int(m.group(2))
+            elif m.group(2):
+                start = max(0, size - int(m.group(2)))
             end = min(end, size - 1)
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             self.send_response(206)
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         else:
             self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
+        if cache:
+            self.send_header("Cache-Control", f"max-age={cache}")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
         with path.open("rb") as f:
@@ -244,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
             from urllib.parse import parse_qs
             q = parse_qs(urlparse(self.path).query)
             f = thumb(p, path.rsplit("/", 1)[1], float((q.get("t") or ["0"])[0]))
-            return self._file(f) if f else self._json({"error": "no frame"}, 404)
+            return self._file(f, cache=86400) if f else self._json({"error": "no frame"}, 404)
         if path.startswith("/player/") or path.startswith("/assets/"):
             sub = path.split("/player/", 1)[-1] if path.startswith("/player/") else "assets/" + path[len("/assets/"):]
             f = (PLAYER_DIR / sub).resolve()
