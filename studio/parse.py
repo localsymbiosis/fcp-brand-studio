@@ -44,44 +44,59 @@ def _score(q_toks: list[str], window: list[str]) -> float:
 
 
 def find_questions(words: list[dict], questions: list[dict], threshold: float = 0.6) -> list[dict]:
-    """Locate where each survey question is asked. Returns matches sorted by
-    time: {question_id, i0, i1 (word index range, inclusive/exclusive), score}."""
+    """Locate every time each survey question is asked (retakes and multiple
+    interviews included). Returns non-overlapping matches sorted by time:
+    {question_id, i0, i1 (word index range), score}."""
     wt = [norm(w["w"]) for w in words]
-    matches = []
+    cands = []
     for q in questions:
         qt = tokens(q["text"])
         n = len(qt)
         if not n:
             continue
-        best = None
-        for size in {max(2, n - 2), n, n + 2}:
+        content = {t for t in qt if t not in STOP} or set(qt)
+        for size in sorted({max(2, n - 2), n, n + 2}):
             for i in range(0, max(1, len(wt) - size + 1)):
-                s = _score(qt, wt[i:i + size])
-                if best is None or s > best[0]:
-                    best = (s, i, i + size)
-        if best and best[0] >= threshold:
-            s, i0, i1 = best
-            # trim window edges that don't belong to the question
-            while i0 < i1 - 1 and wt[i0] not in qt:
-                i0 += 1
-            while i1 > i0 + 1 and wt[i1 - 1] not in qt:
-                i1 -= 1
-            # extend to the end of the asked sentence (up to the "?")
-            j = i1 - 1
-            while j < min(len(words) - 1, i1 + 4) and not words[j]["w"].rstrip().endswith("?"):
-                j += 1
-            if words[j]["w"].rstrip().endswith("?"):
-                i1 = j + 1
-            matches.append({"question_id": q["id"], "i0": i0, "i1": i1, "score": round(s, 3)})
-    matches.sort(key=lambda m: m["i0"])
-    # drop overlaps, keeping the higher score
-    out = []
-    for m in matches:
-        if out and m["i0"] < out[-1]["i1"]:
-            if m["score"] > out[-1]["score"]:
-                out[-1] = m
+                win = wt[i:i + size]
+                if len(content & set(win)) / len(content) < 0.4:  # cheap prefilter
+                    continue
+                sc = _score(qt, win)
+                if sc >= threshold:
+                    cands.append((sc, q["id"], qt, i, i + size))
+    cands.sort(key=lambda c: -c[0])
+    taken: list[tuple[int, int]] = []
+    matches = []
+    for sc, qid, qt, i0, i1 in cands:
+        if any(i0 < b and a < i1 for a, b in taken):
             continue
-        out.append(m)
+        taken.append((i0, i1))
+        while i0 < i1 - 1 and wt[i0] not in qt:  # trim edges not in the question
+            i0 += 1
+        while i1 > i0 + 1 and wt[i1 - 1] not in qt:
+            i1 -= 1
+        j = i1 - 1  # extend to the "?" that ends the asked sentence
+        while j < min(len(words) - 1, i1 + 4) and not words[j]["w"].rstrip().endswith("?"):
+            j += 1
+        if words[j]["w"].rstrip().endswith("?"):
+            i1 = j + 1
+        matches.append({"question_id": qid, "i0": i0, "i1": i1, "score": round(sc, 3)})
+    matches.sort(key=lambda m: m["i0"])
+    return matches
+
+
+def chunk_span(words: list[dict], i0: int, i1: int, max_s: float = 30.0,
+               pause_s: float = 0.9) -> list[tuple[int, int]]:
+    """Split a long stretch of speech (no question to anchor it) into
+    sentence-sized moments at long pauses or sentence ends."""
+    out, a = [], i0
+    for i in range(i0 + 1, i1):
+        gap = words[i]["s"] - words[i - 1]["e"]
+        sentence_end = words[i - 1]["w"].rstrip().endswith((".", "!", "?"))
+        long = words[i - 1]["e"] - words[a]["s"]
+        if (gap >= pause_s and long >= 1.5) or gap >= 2.0 or (sentence_end and long >= max_s * 0.5) or long >= max_s:
+            out.append((a, i))
+            a = i
+    out.append((a, i1))
     return out
 
 
@@ -159,6 +174,76 @@ def build_pieces(words: list[dict], start: float, end: float, min_silence: float
     return [[round(a, 3), round(b, 3)] for a, b in pieces if b - a > 0.05]
 
 
+def score_clip(c: dict) -> float:
+    """0..1+: fluent, confident, well-sized answers that hit an objective rank
+    highest."""
+    ws = c["words"]
+    n = len(ws) or 1
+    fillers = sum(1 for w in ws if w.get("filler"))
+    fluency = 1 - min(1.0, fillers / n * 4)
+    conf = sum(w.get("p", 0.9) for w in ws) / n
+    dur = sum(b - a for a, b in c["pieces"])
+    if dur < 3 or n < 8:
+        length = 0.1
+    elif dur <= 40:
+        length = 1.0 if dur >= 8 else 0.5 + (dur - 3) / 10
+    else:
+        length = max(0.2, 1 - (dur - 40) / 80)
+    bonus = min(0.3, 0.15 * len(c.get("objectives") or []))
+    return round(0.35 * fluency + 0.2 * conf + 0.45 * length + bonus, 3)
+
+
+def select_best(clips: list[dict], target_s: float | None, by_question: bool) -> None:
+    """Switch on only the best moments. With questions: the best answer to
+    each question first, then runners-up round-robin, until the target length.
+    Without: the highest-scoring moments, kept in shooting order."""
+    cands = [c for c in clips if c["kind"] != "question" and c["pieces"]]
+    for c in cands:
+        c["score"] = score_clip(c)
+    for c in clips:
+        c["enabled"] = False
+    if not cands:
+        return
+    budget = target_s if target_s else float("inf")
+    total = 0.0
+
+    def take(c):
+        nonlocal total
+        d = sum(b - a for a, b in c["pieces"])
+        if total + d > budget * 1.1 and total > 0:
+            return False
+        c["enabled"] = True
+        total += d
+        return True
+    if by_question:
+        groups: dict = {}
+        for c in cands:
+            if c["kind"] == "answer":
+                groups.setdefault(c["question_id"], []).append(c)
+        ranked = [sorted(g, key=lambda c: -c["score"]) for g in groups.values()]
+        for c in [g[0] for g in ranked]:  # one best answer per question
+            c["best"] = True
+            take(c)
+        if target_s:
+            rnd = 1
+            while total < budget and any(len(g) > rnd for g in ranked):
+                for g in ranked:
+                    if len(g) > rnd and g[rnd]["score"] >= 0.5 and total < budget:
+                        take(g[rnd])
+                rnd += 1
+        else:  # no target: every decent answer
+            for g in ranked:
+                for c in g[1:]:
+                    if c["score"] >= 0.6:
+                        take(c)
+    else:
+        for c in sorted(cands, key=lambda c: -c["score"]):
+            if total >= budget:
+                break
+            if c["score"] >= (0.45 if target_s else 0.6):
+                take(c)
+
+
 def parse(project: Project, order: str | None = None, log=print) -> dict:
     brief = project.brief
     cfg = brief["rough_cut"]
@@ -187,9 +272,16 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
         if cursor < len(words):
             spans.append(("answer" if found else "unmatched",
                           found[-1]["question_id"] if found else None, cursor, len(words)))
-        # attach answer spans to the most recent question
-        last_q = None
+        # attach answer spans to the most recent question; split question-less
+        # stretches into sentence-sized moments so the best ones can be picked
+        expanded = []
         for kind, qid, i0, i1 in spans:
+            if kind == "unmatched":
+                expanded += [(kind, None, a, b) for a, b in chunk_span(words, i0, i1)]
+            else:
+                expanded.append((kind, qid, i0, i1))
+        last_q = None
+        for kind, qid, i0, i1 in expanded:
             if kind == "question":
                 last_q = qid
             elif kind == "answer":
@@ -213,6 +305,9 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
                 "pieces": build_pieces(ws, s0 - 0.3, s1 + 0.3, cfg["min_silence_s"], cfg["pad_s"]),
             }
             clips.append(clip)
+    target = brief.get("target_length_s")
+    if brief.get("pick_best", True):
+        select_best(clips, float(target) if target else None, bool(questions))
     order = order or ("by_question" if questions else "chronological")
     if order == "by_question":
         qpos = {q["id"]: i for i, q in enumerate(questions)}
@@ -226,6 +321,7 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
         "questions": questions,
         "objectives": objectives,
         "settings": cfg,
+        "target_length_s": target,
         "approved": False,
         "clips": clips,
     }

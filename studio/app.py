@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -41,6 +42,30 @@ def lines(text) -> list[str]:
     return [t.strip(" -•\t") for t in str(text or "").splitlines() if t.strip(" -•\t")]
 
 
+def link_paths(paths: list[str], dst: Path, skip: Path | None = None) -> int:
+    """Link chosen files (and/or folders) into dst. Originals stay put."""
+    n = 0
+    for raw in paths or []:
+        src = Path(raw).expanduser()
+        if not allowed_path(src):
+            continue
+        if src.is_dir():
+            n += link_media(src, dst / src.name, skip=skip)
+        elif src.is_file() and src.suffix.lower() in MEDIA_EXT:
+            target = dst / src.name
+            k = 2
+            while target.exists() or target.is_symlink():
+                if target.is_symlink() and target.resolve() == src.resolve():
+                    break
+                target = dst / f"{src.stem} ({k}){src.suffix}"
+                k += 1
+            if not target.exists():
+                dst.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(src)
+            n += 1
+    return n
+
+
 def link_media(src: Path, dst: Path, skip: Path | None = None) -> int:
     """Symlink every video/audio file under src into dst, keeping subfolders.
     Originals are never moved or copied."""
@@ -60,6 +85,12 @@ def link_media(src: Path, dst: Path, skip: Path | None = None) -> int:
     return n
 
 
+def as_list(v) -> list[str]:
+    if not v:
+        return []
+    return [str(x) for x in v] if isinstance(v, list) else [str(v)]
+
+
 def allowed_path(p: Path) -> bool:
     p = p.resolve()
     home = Path.home().resolve()
@@ -71,6 +102,7 @@ class Library:
         self.root = Path(root).expanduser()
         self.root.mkdir(parents=True, exist_ok=True)
         self.threads: dict[str, threading.Thread] = {}
+        self.busy = threading.Lock()  # one project processes at a time
 
     def project(self, slug: str) -> Project:
         path = (self.root / slug).resolve()
@@ -97,9 +129,10 @@ class Library:
         slug, i = name, 2
         while (self.root / slug).exists():
             slug, i = f"{name} {i}", i + 1
-        footage = Path(data["footage"]).expanduser()
-        if not footage.is_dir() or not allowed_path(footage):
-            raise ValueError("Pick a footage folder on this Mac or an attached drive.")
+        footage = as_list(data.get("footage"))
+        if not footage or not all(Path(f).expanduser().exists() and allowed_path(Path(f).expanduser())
+                                  for f in footage):
+            raise ValueError("Choose the clips (or a folder) on this Mac or an attached drive.")
         p = Project.init(self.root / slug)
         brief = p.read_json(p.brief_path)
         brief.update(title=data.get("title") or slug,
@@ -107,20 +140,22 @@ class Library:
                      survey_questions=lines(data.get("survey_questions")),
                      objectives=lines(data.get("objectives")),
                      formats=data.get("formats") or ["16:9"],
-                     audience=data.get("audience", ""))
+                     audience=data.get("audience", ""),
+                     target_length_s=data.get("target_length_s") or None,
+                     pick_best=data.get("pick_best", True),
+                     performance=data.get("performance") or "quiet")
         p.write_json(p.brief_path, brief)
-        counts = {"raw": link_media(footage, p.dir("raw"), skip=self.root)}
-        for key, folder in (("references", "references"), ("broll", "broll")):
+        counts = {"raw": link_paths(footage, p.dir("raw"), skip=self.root)}
+        for key in ("references", "broll"):
             if data.get(key):
-                src = Path(data[key]).expanduser()
-                if src.is_dir() and allowed_path(src):
-                    counts[folder] = link_media(src, p.dir(folder), skip=self.root)
+                counts[key] = link_paths(as_list(data[key]), p.dir(key), skip=self.root)
         p.write_json(p.work / "source.json", {
-            "footage": str(footage), "references": data.get("references"),
+            "footage": footage, "references": data.get("references"),
             "broll": data.get("broll"), "counts": counts,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S")})
         if not counts["raw"]:
-            raise ValueError(f"No video or audio files found in {footage}.")
+            shutil.rmtree(p.root, ignore_errors=True)
+            raise ValueError("None of the chosen items are video or audio files.")
         return p
 
     # pipeline ------------------------------------------------------------------
@@ -159,12 +194,18 @@ class Library:
                 state.update(stage=stage, message=STAGE_LABEL[stage], progress=round(a + (b - a) * frac, 3))
                 save()
             return f
+        if not self.busy.acquire(blocking=False):
+            state.update(message="Waiting for another project to finish")
+            save()
+            self.busy.acquire()
         try:
+            quiet = p.brief.get("performance", "quiet") != "fast"
+            os.environ["STUDIO_QUIET"] = "1" if quiet else "0"
             save()
             prog("ingest")(0)
             ingest_mod.ingest(p, log=log, progress=prog("ingest"))
             prog("transcribe")(0)
-            backend, model = tr_mod.best_backend()
+            backend, model = tr_mod.best_backend(quiet)
             log(f"speech model: {backend} / {model} (first run downloads it)")
             tr_mod.transcribe(p, backend=backend, model=model, log=log, progress=prog("transcribe"))
             prog("parse")(0)
@@ -178,6 +219,8 @@ class Library:
         except Exception as e:
             state.update(status="error", message=str(e) or e.__class__.__name__)
             log(traceback.format_exc()[-1500:])
+        finally:
+            self.busy.release()
 
 
 def browse(path: str | None) -> dict:
@@ -240,6 +283,36 @@ def choose_folder(prompt: str = "Choose the folder with your footage") -> str | 
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
     path = r.stdout.strip()
     return path.rstrip("/") or None if r.returncode == 0 else None
+
+
+def choose_files(prompt: str) -> list[str]:
+    """Native macOS file dialog, Cmd-click for several. [] if cancelled."""
+    if platform.system() != "Darwin":
+        return []
+    script = ('activate\n'
+              f'set fs to choose file with prompt "{prompt}" of type {{"public.movie", "public.audio"}} '
+              'with multiple selections allowed default location (path to movies folder)\n'
+              'set out to ""\n'
+              'repeat with f in fs\n'
+              'set out to out & POSIX path of f & linefeed\n'
+              'end repeat\n'
+              'return out')
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    return [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
+
+
+def describe_files(paths: list[str]) -> list[dict]:
+    out = []
+    for f in paths:
+        p = Path(f)
+        info = {"path": f, "name": p.name, "gb": round(p.stat().st_size / 1e9, 2) if p.exists() else 0}
+        try:
+            pr = ingest_mod.probe(p)
+            info.update(duration=round(pr["duration"], 1), height=pr.get("height"))
+        except Exception:
+            pass
+        out.append(info)
+    return out
 
 
 class AppHandler(Handler):
@@ -310,6 +383,12 @@ class AppHandler(Handler):
                 if platform.system() == "Darwin":
                     subprocess.Popen(["open", str(p.root)])
                 return self._json({"ok": True, "path": str(p.root)})
+            if path == "/api/choose-files":
+                prompt = str(data.get("prompt") or "Choose your clips")[:120].replace('"', "'")
+                return self._json({"files": describe_files(choose_files(prompt))})
+            if path == "/api/describe-files":
+                return self._json({"files": describe_files([f for f in as_list(data.get("paths"))
+                                                            if allowed_path(Path(f))])})
             if path == "/api/choose-folder":
                 chosen = choose_folder(str(data.get("prompt") or "Choose a folder")[:120].replace('"', "'"))
                 if not chosen:

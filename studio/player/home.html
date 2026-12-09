@@ -64,6 +64,13 @@
   .bigpick { display:flex; gap:12px; align-items:center; margin:6px 0 4px; }
   .bigpick button { padding:12px 18px; font-size:15px; }
   .alt { margin-top:12px; } .alt summary { font-size:13px; }
+  .flist { margin-top:10px; border:1px solid var(--line); border-radius:10px; max-height:220px; overflow-y:auto; }
+  .fitem { display:flex; align-items:center; gap:10px; padding:7px 6px 7px 12px; border-bottom:1px solid var(--line); font-size:14px; }
+  .fitem:last-child { border-bottom:0; }
+  .fname { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .fmeta { color:var(--dim); font-size:12.5px; white-space:nowrap; }
+  .fitem .rm { padding:2px 8px; }
+  .opt b { font-weight:600; }
   .chosen { margin-top:10px; padding:10px 12px; border-radius:8px; background:#1d2a21; color:#a6e3b8; font-size:14px; display:none; }
   details { margin-top:16px; } summary { cursor:pointer; color:var(--dim); }
   .review dt { color:var(--dim); font-size:13px; margin-top:10px; } .review dd { margin:2px 0 0; white-space:pre-wrap; }
@@ -136,7 +143,7 @@ $('#quit').onclick = async () => { await fetch('/api/quit', {method:'POST', body
   document.body.innerHTML = '<div class="empty"><h2>Brand Studio has stopped</h2><p>Open it again from the app icon whenever you need it.</p></div>'; };
 
 // --- wizard -------------------------------------------------------------------
-const W = { step: 0, data: { title:'', creative_direction:'', formats:['16:9'], survey_questions:'', objectives:'', footage:'', references:'', broll:'' } };
+const W = { step: 0, data: { title:'', creative_direction:'', formats:['16:9'], survey_questions:'', objectives:'', footage:[], references:[], broll:[], target_length_s:60, performance:'quiet' } };
 const STEPS = [
   { title: "What's this video?", render: d => `
       <p class="hint">A name and a sentence or two about the feel you want. This guides the edit, music and graphics later.</p>
@@ -145,7 +152,11 @@ const STEPS = [
       <textarea id="f-dir" style="min-height:90px" placeholder="e.g. Testimonial video for our website. Warm and honest, calm pacing, like reference video A.">${esc(d.creative_direction)}</textarea>
       <label class="f">Where will it be posted?</label>
       <div class="opts">${[['16:9','YouTube / website (wide)'],['9:16','Shorts / Reels / TikTok (vertical)'],['1:1','Square feed post']].map(([k,l]) =>
-        `<div class="opt ${d.formats.includes(k)?'on':''}" data-fmt="${k}">${l}</div>`).join('')}</div>`,
+        `<div class="opt ${d.formats.includes(k)?'on':''}" data-fmt="${k}">${l}</div>`).join('')}</div>
+      <label class="f">How long should the finished video be?</label>
+      <div class="opts">${[[30,'30 sec'],[60,'1 min'],[90,'90 sec'],[120,'2 min'],[180,'3 min'],[300,'5 min'],[0,'No limit, just the good parts']].map(([k,l]) =>
+        `<div class="opt ${d.target_length_s===k?'on':''}" data-len="${k}">${l}</div>`).join('')}</div>
+      <p class="hint" style="margin-top:8px">The app ranks every answer and keeps only the strongest ones that fit. The rest stay one click away in the editor.</p>`,
     read: d => { d.title = $('#f-title').value.trim(); d.creative_direction = $('#f-dir').value.trim(); },
     check: d => d.title ? '' : 'Give the project a name.' },
   { title: 'What questions did you ask?', render: d => `
@@ -156,27 +167,34 @@ const STEPS = [
       <p class="hint">The points or goals you want viewers to come away with, one per line. Answers that touch on each get tagged so they're easy to find. Optional.</p>
       <textarea id="f-o" placeholder="Saves time\nGreat support\nWorth the price">${esc(d.objectives)}</textarea>`,
     read: d => { d.objectives = $('#f-o').value; } },
-  { title: 'Where is the footage?', render: d => `
-      <p class="hint">Pick the folder with your camera and audio files. Subfolders are included. Your files stay where they are; nothing is moved or copied.</p>
-      <div id="pick-footage"></div><div class="chosen" id="chosen-footage"></div>
-      <details><summary>Optional: reference videos or b-roll in other folders</summary>
-        <label class="f">Reference videos (style you want to match)</label><div id="pick-references"></div><div class="chosen" id="chosen-references"></div>
-        <label class="f">B-roll</label><div id="pick-broll"></div><div class="chosen" id="chosen-broll"></div>
-      </details>`,
+  { title: 'Which clips should it use?', render: d => `
+      <p class="hint">Pick just the clips you want, including any separate audio recordings. Your files stay where they are; nothing is moved, copied or uploaded.</p>
+      <div id="pick-footage"></div>
+      <details><summary>Optional: reference videos or b-roll</summary>
+        <label class="f">Reference videos (a style you want to match)</label><div id="pick-references"></div>
+        <label class="f">B-roll</label><div id="pick-broll"></div>
+      </details>
+      <label class="f">Processing</label>
+      <div class="opts">
+        <div class="opt ${d.performance !== 'fast' ? 'on' : ''}" data-perf="quiet"><b>Quiet</b> (recommended)<br><span class="sub" style="color:var(--dim);font-size:12.5px">Uses the Mac's video chip at low priority. Fans stay calm and you can keep working.</span></div>
+        <div class="opt ${d.performance === 'fast' ? 'on' : ''}" data-perf="fast"><b>Fast</b><br><span class="sub" style="color:var(--dim);font-size:12.5px">Finishes sooner with the most accurate transcription, but works the Mac harder.</span></div>
+      </div>`,
     after: d => { picker('footage', d); picker('references', d); picker('broll', d); },
-    read: () => {}, check: d => d.footage ? '' : 'Choose the footage folder.' },
+    read: () => {}, check: d => (d.footage || []).length ? '' : 'Choose at least one clip.' },
   { title: 'Ready to go', render: d => `
-      <p class="hint">The app will sort the footage, sync separate audio, transcribe every word, find your questions and cut out dead air and filler words. Long shoots can take a while; you can close this window and come back.</p>
+      <p class="hint">The app makes light stand-in copies of your clips, syncs any separate audio, transcribes every word, finds your questions, cuts dead air and filler words, and keeps the best answers. You can close this window and come back.</p>
       <dl class="review">
         <dt>Project</dt><dd>${esc(d.title)}</dd>
         ${d.creative_direction ? `<dt>Feel</dt><dd>${esc(d.creative_direction)}</dd>` : ''}
         <dt>Questions</dt><dd>${esc(lines(d.survey_questions).join('\n') || 'None, keep it in shooting order')}</dd>
         ${lines(d.objectives).length ? `<dt>Goals</dt><dd>${esc(lines(d.objectives).join('\n'))}</dd>` : ''}
-        <dt>Footage</dt><dd>${esc(d.footage)}</dd>
+        <dt>Length</dt><dd>${d.target_length_s ? fmtDur(d.target_length_s) + ', best answers only' : 'No limit, all the good parts'}</dd>
+        <dt>Clips</dt><dd>${esc((d.footage || []).map(f => f.split('/').pop()).join('\n'))}</dd>
+        <dt>Processing</dt><dd>${d.performance === 'fast' ? 'Fast' : 'Quiet'}</dd>
       </dl><div class="err" id="werr"></div>` },
 ];
 const lines = t => String(t||'').split('\n').map(s => s.trim()).filter(Boolean);
-function openWizard() { W.step = 0; W.data = { title:'', creative_direction:'', formats:['16:9'], survey_questions:'', objectives:'', footage:'', references:'', broll:'' }; $('#wiz').style.display = 'flex'; showStep(); }
+function openWizard() { W.step = 0; W.data = { title:'', creative_direction:'', formats:['16:9'], survey_questions:'', objectives:'', footage:[], references:[], broll:[], target_length_s:60, performance:'quiet' }; $('#wiz').style.display = 'flex'; showStep(); }
 $('#new').onclick = openWizard;
 $('#cancel').onclick = () => $('#wiz').style.display = 'none';
 function showStep() {
@@ -185,6 +203,10 @@ function showStep() {
   $('#wbody').innerHTML = `<h2>${s.title}</h2>` + s.render(W.data) + '<div class="err" id="serr"></div>';
   $('#back').style.visibility = W.step ? 'visible' : 'hidden';
   $('#next').textContent = W.step === STEPS.length - 1 ? 'Create and start' : 'Next';
+  document.querySelectorAll('[data-len]').forEach(o => o.onclick = () => {
+    document.querySelectorAll('[data-len]').forEach(x => x.classList.remove('on')); o.classList.add('on'); W.data.target_length_s = +o.dataset.len; });
+  document.querySelectorAll('[data-perf]').forEach(o => o.onclick = () => {
+    document.querySelectorAll('[data-perf]').forEach(x => x.classList.remove('on')); o.classList.add('on'); W.data.performance = o.dataset.perf; });
   document.querySelectorAll('[data-fmt]').forEach(o => o.onclick = () => {
     const f = o.dataset.fmt, F = W.data.formats; o.classList.toggle('on');
     W.data.formats = F.includes(f) ? F.filter(x => x !== f) : [...F, f]; });
@@ -203,46 +225,52 @@ $('#next').onclick = async () => {
   $('#wiz').style.display = 'none'; refresh();
 };
 
-async function picker(key, d) {
+function picker(key, d) {
   const host = $('#pick-' + key); if (!host) return;
-  const prompts = {footage: 'Choose the folder with your footage', references: 'Choose your reference videos folder', broll: 'Choose your b-roll folder'};
-  host.innerHTML = `<div class="bigpick"><button class="primary native">Choose folder…</button>
-    <span class="sub" style="color:var(--dim);font-size:13px">Opens the normal Mac folder window</span></div>
-    <details class="alt"><summary>Or browse here instead</summary><div class="picker"><div class="side"></div><div class="main"><div class="crumb"></div><div class="list"></div>
-    <div style="padding:8px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center">
-      <span class="sub here" style="flex:1;color:var(--dim);font-size:13px"></span><button class="primary use">Use this folder</button></div></div></div></details>`;
-  const show = (path, c, home) => {
-    const out = $('#chosen-' + key); out.style.display = 'block';
-    const nice = home ? path.replace(home, '~') : path;
-    if (!c.files) { out.style.background = '#3d2220'; out.style.color = '#f3a59e';
-      out.textContent = `No video or audio files in ${nice}. Pick another folder.`; d[key] = ''; return; }
-    out.style.background = ''; out.style.color = ''; d[key] = path;
-    out.textContent = `✓ ${nice}: ${c.files}${c.partial ? '+' : ''} files, ${c.gb} GB`;
+  const label = {footage: 'clips', references: 'reference videos', broll: 'b-roll clips'}[key];
+  d[key] = Array.isArray(d[key]) ? d[key] : (d[key] ? [d[key]] : []);
+  d._info = d._info || {};
+  host.innerHTML = `<div class="bigpick"><button class="primary add">Choose ${label}…</button>
+      <button class="folder">Use a whole folder</button></div>
+    <div class="sub" style="color:var(--dim);font-size:13px">Opens the normal Mac window. Hold ⌘ to pick several.</div>
+    <div class="files"></div>`;
+  const draw = () => {
+    const items = d[key];
+    const tot = items.reduce((a, f) => a + (d._info[f]?.duration || 0), 0);
+    host.querySelector('.files').innerHTML = !items.length ? '' :
+      `<div class="flist">${items.map((f, i) => { const x = d._info[f] || {};
+        return `<div class="fitem"><span class="fname">${x.folder ? '📁 ' : '🎞 '}${esc(x.name || f.split('/').pop())}</span>
+          <span class="fmeta">${x.folder ? `${x.files} files · ${x.gb} GB` : `${x.duration ? fmtDur(x.duration) : ''}${x.height ? ' · ' + x.height + 'p' : ''}${x.gb ? ' · ' + x.gb + ' GB' : ''}`}</span>
+          <button class="ghost rm" data-i="${i}" title="Remove">✕</button></div>`; }).join('')}</div>
+       <div class="sub" style="color:var(--dim);font-size:13px;margin-top:6px">${items.length} item${items.length > 1 ? 's' : ''}${tot ? ' · ' + fmtDur(tot) + ' of footage' : ''}</div>`;
+    host.querySelectorAll('.rm').forEach(b => b.onclick = () => { d[key].splice(+b.dataset.i, 1); draw(); });
+    host.querySelector('.add').textContent = items.length ? `Add more ${label}…` : `Choose ${label}…`;
   };
-  host.querySelector('.native').onclick = async () => {
-    const btn = host.querySelector('.native'); btn.disabled = true; btn.textContent = 'Waiting for you to pick…';
+  const busy = (btn, on, text) => { btn.disabled = on; if (on) { btn._t = btn.textContent; btn.textContent = text; } else btn.textContent = btn._t; };
+  host.querySelector('.add').onclick = async e => {
+    busy(e.target, true, 'Waiting for you to pick…');
+    try {
+      const r = await (await fetch('/api/choose-files', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({prompt: 'Choose your ' + label + ' (hold ⌘ to pick several)'})})).json();
+      (r.files || []).forEach(f => { if (!d[key].includes(f.path)) d[key].push(f.path); d._info[f.path] = f; });
+    } finally { busy(e.target, false); draw(); }
+  };
+  host.querySelector('.folder').onclick = async e => {
+    busy(e.target, true, 'Waiting for you to pick…');
     try {
       const r = await (await fetch('/api/choose-folder', {method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({prompt: prompts[key]})})).json();
-      if (r.path) show(r.path, r, null);
-    } finally { btn.disabled = false; btn.textContent = 'Choose folder…'; }
+        body: JSON.stringify({prompt: 'Choose a folder of ' + label})})).json();
+      if (r.path) {
+        if (!r.files) { toastErr(`No video or audio files in ${r.path}`); return; }
+        if (!d[key].includes(r.path)) d[key].push(r.path);
+        d._info[r.path] = {folder: true, name: r.path.split('/').pop(), files: r.files, gb: r.gb};
+      }
+    } finally { busy(e.target, false); draw(); }
   };
-  const go = async path => {
-    const b = await (await fetch('/api/browse' + (path ? '?path=' + encodeURIComponent(path) : ''))).json();
-    host.querySelector('.side').innerHTML = b.shortcuts.map(s => `<div data-p="${esc(s.path)}">${esc(s.name)}</div>`).join('');
-    host.querySelector('.crumb').textContent = b.path.replace(b.home, '~');
-    host.querySelector('.list').innerHTML = (b.parent ? `<div data-p="${esc(b.parent)}">⤴︎ Up one level</div>` : '') +
-      b.dirs.map(x => `<div data-p="${esc(x.path)}">📁 ${esc(x.name)}</div>`).join('') +
-      (!b.dirs.length ? '<div style="color:var(--dim);cursor:default">No subfolders</div>' : '');
-    host.querySelector('.here').textContent = b.media_here ? `${b.media_here} video/audio files in this folder` : '';
-    host.querySelectorAll('[data-p]').forEach(el => el.onclick = () => go(el.dataset.p));
-    host.querySelector('.use').onclick = async () => {
-      show(b.path, await (await fetch('/api/count?path=' + encodeURIComponent(b.path))).json(), b.home);
-    };
-  };
-  go(d[key] || (key === 'footage' ? (lib?.root ? null : null) : null));
-  if (d[key]) { const out = $('#chosen-' + key); out.style.display = 'block'; out.textContent = '✓ ' + d[key]; }
+  draw();
 }
+const fmtDur = s => s >= 3600 ? `${Math.floor(s/3600)}h ${Math.round(s%3600/60)}m` : s >= 60 ? `${Math.floor(s/60)}m ${String(Math.round(s%60)).padStart(2,'0')}s` : `${Math.round(s)}s`;
+function toastErr(m) { const e = $('#serr'); if (e) e.textContent = m; }
 refresh();
 </script>
 </body>

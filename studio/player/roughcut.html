@@ -203,7 +203,7 @@ function renderClips() {
     if (rc.order === 'by_question' && c.question_id !== lastQ) {
       lastQ = c.question_id; const q = rc.questions.find(q => q.id === c.question_id);
       const h = document.createElement('div'); h.className = 'q'; h.style.color = qColor(c.question_id);
-      h.innerHTML = q ? `${q.id}. ${esc(q.text)}` : 'Not matched to a survey question <small>(intro, small talk or unplanned questions)</small>';
+      h.innerHTML = q ? `${q.id}. ${esc(q.text)}` : 'Other moments <small>(not tied to one of your questions)</small>';
       box.appendChild(h);
     }
     const el = document.createElement('div'); el.className = 'clip' + (c.enabled ? '' : ' off'); el.id = 'clip-' + ci;
@@ -211,7 +211,7 @@ function renderClips() {
     const objs = (c.objectives || []).map(id => { const o = rc.objectives.find(o => o.id === id); return `<span class="chip" title="objective">${esc(o ? o.label : id)}</span>`; }).join('');
     el.innerHTML = `<div class="meta"><input type="checkbox" ${c.enabled ? 'checked' : ''} title="include clip">
       <span class="${c.kind === 'question' ? 'kind-question' : ''}">${c.kind}</span><span>${esc(media[c.media]?.path?.split('/').pop() || c.media)}</span>
-      <span>${fmt(dur)}</span>${objs}<span class="grow"></span>
+      <span>${fmt(dur)}</span>${c.best ? '<span class="chip" style="background:#3a3018;color:#f1cf86">★ best answer</span>' : (!c.enabled && c.score != null && c.kind !== 'question' ? '<span class="chip" title="Not in the cut. Tick the box to use it.">alternate</span>' : '')}${objs}<span class="grow"></span>
       <button data-mv="-1" title="move up">▲</button><button data-mv="1" title="move down">▼</button></div><div class="words"></div>`;
     const wbox = el.querySelector('.words');
     c.words.forEach((w, wi) => {

@@ -3,9 +3,12 @@ proxies and 16 kHz mono WAVs for transcription, and sync separate audio
 recordings to camera clips (clap test or any shared sound)."""
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
+import platform
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -16,8 +19,33 @@ from .project import AUDIO_EXT, VIDEO_EXT, Project
 ENV_RATE = 200  # envelope samples per second used for sync
 
 
+QUIET = {"on": True}  # set per run from the brief's "performance" setting
+
+
+def low_priority(cmd: list[str]) -> list[str]:
+    """In quiet mode run heavy tools at utility QoS on macOS (efficiency cores,
+    yields to everything else), or niced elsewhere."""
+    if not QUIET["on"] or cmd[0] not in ("ffmpeg",):
+        return cmd
+    if platform.system() == "Darwin" and shutil.which("taskpolicy"):
+        return ["taskpolicy", "-c", "utility", *cmd]
+    if shutil.which("nice"):
+        return ["nice", "-n", "10", *cmd]
+    return cmd
+
+
+@functools.lru_cache(maxsize=1)
+def hw_encoder() -> str | None:
+    """Apple's hardware H.264 encoder if this ffmpeg has it."""
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+    except OSError:
+        return None
+    return "h264_videotoolbox" if "h264_videotoolbox" in out else None
+
+
 def run(cmd: list[str]) -> str:
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(low_priority(cmd), capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"{cmd[0]} failed: {r.stderr[-2000:]}")
     return r.stdout
@@ -61,13 +89,36 @@ def scan(project: Project) -> list[dict]:
     return items
 
 
-def make_proxy(src: Path, dst: Path, height: int = 720) -> None:
-    """H.264 proxy with a keyframe every 12 frames so the browser scrubs fast."""
+def proxy_cmd(src: Path, dst: Path, height: int, quiet: bool, hw: str | None) -> list[str]:
+    """Small H.264 stand-in for editing: keyframe every 12 frames so the browser
+    scrubs fast. Uses the Mac's media engine (hardware decode + encode) when
+    available, which barely touches the CPU; otherwise a light software encode."""
+    cmd = ["ffmpeg", "-y", "-v", "error"]
+    if hw and platform.system() == "Darwin":
+        cmd += ["-hwaccel", "videotoolbox"]
+    cmd += ["-i", str(src), "-vf", f"scale=-2:'min({height},ih)',fps='min(30,source_fps)'"]
+    if hw:
+        cmd += ["-c:v", hw, "-b:v", "1500k" if quiet else "3000k", "-realtime", "1" if quiet else "0"]
+    else:
+        cmd += ["-c:v", "libx264", "-preset", "ultrafast" if quiet else "veryfast", "-crf", "28" if quiet else "25"]
+        if quiet:
+            cmd += ["-threads", "2"]
+    cmd += ["-g", "12", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+            "-movflags", "+faststart", str(dst)]
+    return cmd
+
+
+def make_proxy(src: Path, dst: Path, height: int | None = None) -> None:
+    quiet = QUIET["on"]
+    height = height or (480 if quiet else 720)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    run(["ffmpeg", "-y", "-v", "error", "-i", str(src),
-         "-vf", f"scale=-2:'min({height},ih)'", "-c:v", "libx264", "-preset", "veryfast",
-         "-crf", "26", "-g", "12", "-pix_fmt", "yuv420p",
-         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(dst)])
+    hw = hw_encoder()
+    try:
+        run(proxy_cmd(src, dst, height, quiet, hw))
+    except RuntimeError:
+        if not hw:
+            raise
+        run(proxy_cmd(src, dst, height, quiet, None))  # hardware path refused this file
 
 
 def make_wav(src: Path, dst: Path) -> None:
@@ -136,6 +187,7 @@ def sync_audio(project: Project, media: list[dict]) -> list[dict]:
 
 
 def ingest(project: Project, proxies: bool = True, log=print, progress=None) -> list[dict]:
+    QUIET["on"] = project.brief.get("performance", "quiet") != "fast"
     project.set_stage("ingest", "running")
     old = {m["id"]: m for m in project.read_json(project.media_index_path, []) or []}
     media = []
@@ -157,11 +209,13 @@ def ingest(project: Project, proxies: bool = True, log=print, progress=None) -> 
         item.update(probe(src), mtime=stat.st_mtime, size=stat.st_size)
         if item["has_audio"]:
             wav = project.work / "audio" / f"{item['id']}.wav"
-            make_wav(src, wav)
+            if not (wav.exists() and wav.stat().st_size > 0 and wav.stat().st_mtime >= stat.st_mtime):
+                make_wav(src, wav)
             item["wav"] = str(wav.relative_to(project.root))
         if proxies and item["has_video"]:
             px = project.work / "proxies" / f"{item['id']}.mp4"
-            make_proxy(src, px)
+            if not (px.exists() and px.stat().st_size > 0 and px.stat().st_mtime >= stat.st_mtime):
+                make_proxy(src, px)  # reuse stand-ins from an interrupted run
             item["proxy"] = str(px.relative_to(project.root))
         media.append(item)
     pairs = sync_audio(project, media)

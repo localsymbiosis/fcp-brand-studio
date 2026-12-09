@@ -13,7 +13,9 @@ FILLER_PROMPT = "Umm, so, uh, let me think, like, hmm. Okay, well, uh, here's wh
 def _faster_whisper(wav: Path, model: str, language: str | None, progress=None) -> dict:
     from faster_whisper import WhisperModel
 
-    wm = WhisperModel(model, device="auto", compute_type="int8")
+    import os
+    threads = 2 if os.environ.get("STUDIO_QUIET", "1") == "1" else 0
+    wm = WhisperModel(model, device="auto", compute_type="int8", cpu_threads=threads)
     segs, info = wm.transcribe(str(wav), language=language, word_timestamps=True,
                                initial_prompt=FILLER_PROMPT, vad_filter=False,
                                condition_on_previous_text=False)
@@ -49,17 +51,18 @@ MLX_REPOS = {"turbo": "mlx-community/whisper-large-v3-turbo",
 BACKENDS = {"faster-whisper": _faster_whisper, "mlx": _mlx_whisper}
 
 
-def best_backend() -> tuple[str, str]:
-    """mlx + large-v3-turbo on Apple Silicon (fast, accurate); otherwise
-    faster-whisper small on CPU."""
+def best_backend(quiet: bool = True) -> tuple[str, str]:
+    """Apple Silicon: mlx on the GPU, the small model in quiet mode (about a
+    third of the work of large-v3-turbo) or turbo for best quality. Elsewhere
+    faster-whisper on CPU."""
     import platform
     if platform.system() == "Darwin" and platform.machine() == "arm64":
         try:
             import mlx_whisper  # noqa: F401
-            return "mlx", "turbo"
+            return "mlx", "small" if quiet else "turbo"
         except ImportError:
             pass
-    return "faster-whisper", "small"
+    return "faster-whisper", "base" if quiet else "small"
 
 
 def transcribe(project: Project, model: str = "small", backend: str = "faster-whisper",

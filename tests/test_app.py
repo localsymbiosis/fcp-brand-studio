@@ -23,7 +23,7 @@ def test_new_project_flow(footage, tmp_path, monkeypatch):
     shutil.copy(d / "cam_A001.mp4", shoot)
     shutil.copy(d / "zoom_A001.wav", shoot.parent)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(tr, "best_backend", lambda: ("fake", "x"))
+    monkeypatch.setattr(tr, "best_backend", lambda quiet=True: ("fake", "x"))
     monkeypatch.setitem(tr.BACKENDS, "fake", lambda wav, m, l, cb=None: {
         "language": "en", "segments": [],
         "words": [dict(w, s=w["s"] + 1.25, e=w["e"] + 1.25) for w in words]})
@@ -45,7 +45,7 @@ def test_new_project_flow(footage, tmp_path, monkeypatch):
             "survey_questions": "What made you choose our product over the alternatives?\n"
                                 "How has it changed your daily workflow?",
             "objectives": "Price value\nTime saved hours",
-            "footage": str(shoot.parent)}).read())["slug"]
+            "footage": [str(shoot / "cam_A001.mp4"), str(shoot.parent / "zoom_A001.wav")]}).read())["slug"]
         for _ in range(120):
             job = get(f"/api/projects/{slug}/job")
             if job["status"] != "running":
@@ -56,7 +56,12 @@ def test_new_project_flow(footage, tmp_path, monkeypatch):
         assert proj["stats"]["enabled"] == 2
         # originals are linked, not copied
         raw = lib.root / slug / "raw"
-        assert (raw / "Card A" / "cam_A001.mp4").is_symlink()
+        assert (raw / "cam_A001.mp4").is_symlink()
+        assert sorted(x.name for x in raw.iterdir()) == ["cam_A001.mp4", "zoom_A001.wav"]
+        # a whole folder still works
+        slug2 = json.loads(post("/api/projects", {"title": "Folder", "footage": str(shoot.parent),
+                                                  "performance": "fast"}).read())["slug"]
+        assert (lib.root / slug2 / "raw" / "Shoot" / "Card A" / "cam_A001.mp4").is_symlink()
         # per-project player + API
         assert "Rough cut" in urllib.request.urlopen(base + f"/p/{slug.replace(' ', '%20')}/").read().decode()
         rc = get(f"/p/{slug}/api/project")["roughcut"]
