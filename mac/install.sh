@@ -55,7 +55,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>obCINE</string>
   <key>CFBundleIconFile</key><string>icon</string>
-  <key>LSUIElement</key><true/>
+  <key>LSUIElement</key><false/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
 </dict></plist>
 PLIST
 cat > "$APP/Contents/MacOS/obCINE" <<'LAUNCH'
