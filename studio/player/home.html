@@ -120,6 +120,7 @@ function card(p) {
   let status = '', actions = '';
   if (j.status === 'running') {
     status = `<div class="sub">${esc(j.message)}…</div><div class="bar"><i style="width:${Math.round((j.progress||0)*100)}%"></i></div>`;
+    actions = `<button onclick="stopJob('${esc(p.slug)}', this)">Stop</button>`;
   } else if (j.status === 'error') {
     status = `<div class="row"><span class="badge err">Something went wrong</span></div><div class="sub">${esc(j.message)}</div>
       <div class="log" id="log-${esc(p.slug)}">${esc((j.log||[]).join('\n'))}</div>`;
@@ -134,10 +135,18 @@ function card(p) {
     actions = `<button class="primary" onclick="rerun('${esc(p.slug)}')">Start</button>`;
   }
   return `<div class="card"><h3>${esc(p.title)}</h3>${status}
-    <div class="row">${actions}<span style="flex:1"></span><button class="ghost" onclick="reveal('${esc(p.slug)}')">Show in Finder</button></div></div>`;
+    <div class="row">${actions}<span style="flex:1"></span><button class="ghost" onclick="reveal('${esc(p.slug)}')">Show in Finder</button>
+    <button class="ghost" onclick="del('${esc(p.slug)}', this)" title="Delete this project (your original clips are kept)">Delete</button></div></div>`;
 }
 const fmtMin = s => s < 60 ? Math.round(s) + ' sec' : (s / 60).toFixed(1) + ' min';
 async function rerun(slug) { await fetch('/api/projects/' + encodeURIComponent(slug) + '/run', {method:'POST', body:'{}'}); setTimeout(refresh, 400); }
+async function stopJob(slug, btn) { btn.disabled = true; btn.textContent = 'Stopping…';
+  await fetch('/api/projects/' + encodeURIComponent(slug) + '/stop', {method:'POST', body:'{}'}); setTimeout(refresh, 800); }
+async function del(slug, btn) {
+  if (!btn.dataset.armed) { btn.dataset.armed = 1; btn.textContent = 'Delete? Click again'; btn.style.color = 'var(--bad)';
+    setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = 'Delete'; btn.style.color = ''; } }, 4000); return; }
+  btn.disabled = true; btn.textContent = 'Deleting…';
+  await fetch('/api/projects/' + encodeURIComponent(slug) + '/delete', {method:'POST', body:'{}'}); refresh(); }
 async function reveal(slug) { await fetch('/api/projects/' + encodeURIComponent(slug) + '/reveal', {method:'POST', body:'{}'}); }
 $('#quit').onclick = async () => { await fetch('/api/quit', {method:'POST', body:'{}'});
   document.body.innerHTML = '<div class="empty"><h2>Brand Studio has stopped</h2><p>Open it again from the app icon whenever you need it.</p></div>'; };

@@ -97,12 +97,17 @@ def allowed_path(p: Path) -> bool:
     return p == home or home in p.parents or str(p).startswith("/Volumes")
 
 
+class Cancelled(Exception):
+    pass
+
+
 class Library:
     def __init__(self, root: Path = DEFAULT_LIBRARY):
         self.root = Path(root).expanduser()
         self.root.mkdir(parents=True, exist_ok=True)
         self.threads: dict[str, threading.Thread] = {}
         self.busy = threading.Lock()  # one project processes at a time
+        self.cancel: set[str] = set()
 
     def project(self, slug: str) -> Project:
         path = (self.root / slug).resolve()
@@ -159,9 +164,27 @@ class Library:
         return p
 
     # pipeline ------------------------------------------------------------------
-    @staticmethod
-    def job(p: Project) -> dict:
-        return p.read_json(p.work / "job.json", {"status": "idle"})
+    def job(self, p: Project) -> dict:
+        j = p.read_json(p.work / "job.json", {"status": "idle"})
+        t = self.threads.get(p.root.name)
+        if j.get("status") == "running" and not (t and t.is_alive()):
+            # left over from a run that was quit or crashed
+            j.update(status="error", message="Processing stopped before it finished. "
+                                             "Try again picks up where it left off.")
+            p.write_json(p.work / "job.json", j)
+        return j
+
+    def stop(self, p: Project) -> None:
+        self.cancel.add(p.root.name)
+
+    def delete(self, p: Project) -> None:
+        """Remove the project folder: only links to the originals and files the
+        app generated. The original footage is never touched."""
+        self.stop(p)
+        t = self.threads.get(p.root.name)
+        if t and t.is_alive():
+            t.join(timeout=30)
+        shutil.rmtree(p.root)  # rmtree removes symlinks themselves, not their targets
 
     def start(self, p: Project, force_parse: bool = True) -> None:
         slug = p.root.name
@@ -188,6 +211,8 @@ class Library:
             last = [0.0]
 
             def f(frac):
+                if p.root.name in self.cancel:
+                    raise Cancelled()
                 if time.time() - last[0] < 0.5 and frac < 1:
                     return
                 last[0] = time.time()
@@ -216,10 +241,14 @@ class Library:
                                  f"{s['raw_s'] / 60:.1f} min of speech cut to {s['cut_s'] / 60:.1f} min",
                          finished=time.time())
             save()
+        except Cancelled:
+            state.update(status="error", message="Stopped. Try again picks up where it left off.")
+            save()
         except Exception as e:
             state.update(status="error", message=str(e) or e.__class__.__name__)
             log(traceback.format_exc()[-1500:])
         finally:
+            self.cancel.discard(p.root.name)
             self.busy.release()
 
 
@@ -377,6 +406,12 @@ class AppHandler(Handler):
                             b[k] = data["brief"][k]
                     p.write_json(p.brief_path, b)
                 self.library.start(p)
+                return self._json({"ok": True})
+            if m := re.match(r"^/api/projects/([^/]+)/stop$", path):
+                self.library.stop(self.library.project(m.group(1)))
+                return self._json({"ok": True})
+            if m := re.match(r"^/api/projects/([^/]+)/delete$", path):
+                self.library.delete(self.library.project(m.group(1)))
                 return self._json({"ok": True})
             if m := re.match(r"^/api/projects/([^/]+)/reveal$", path):
                 p = self.library.project(m.group(1))

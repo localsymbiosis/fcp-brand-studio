@@ -71,3 +71,17 @@ def test_new_project_flow(footage, tmp_path, monkeypatch):
             post("/api/projects", {"title": "x", "footage": str(home / "nope")})
     finally:
         httpd.shutdown()
+
+
+def test_stale_job_and_delete(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    clip = home / "Movies" / "x.mp4"
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(b"not really a video")
+    monkeypatch.setenv("HOME", str(home))
+    lib = Library(home / "Movies" / "Brand Studio Projects")
+    p = lib.create({"title": "Stale", "footage": [str(clip)]})
+    p.write_json(p.work / "job.json", {"status": "running", "progress": 0.25})
+    assert lib.job(p)["status"] == "error"  # no live thread -> offer Try again
+    lib.delete(p)
+    assert not p.root.exists() and clip.exists()  # original untouched
