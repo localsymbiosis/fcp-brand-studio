@@ -345,8 +345,8 @@ def snap_to_beats(rc: dict, media: dict, beats: list[float], music_offset: float
         return 0
     period = float(np.median(np.diff(beats)))
     grid = np.array(beats[::max(1, every)]) - music_offset
-    if max_shift is None:  # anything up to half a grid step: every cut can land on the grid
-        max_shift = period * max(1, every) * 0.55
+    if max_shift is None:  # up to one grid step, nearest first: every cut can find a beat it fits
+        max_shift = period * max(1, every) * 1.01
     moved = 0
     rec = 0.0
     enabled = [c for c in rc["clips"] if c.get("enabled")]
@@ -357,7 +357,7 @@ def snap_to_beats(rc: dict, media: dict, beats: list[float], music_offset: float
         if k == len(seq) - 1:
             break
         i = int(np.argmin(np.abs(grid - cut)))
-        options = sorted([g for g in grid[max(0, i - 1): i + 2] if abs(g - cut) <= max_shift],
+        options = sorted([g for g in grid[max(0, i - 2): i + 3] if abs(g - cut) <= max_shift],
                          key=lambda g: abs(g - cut))
         words = c.get("words") or []
         last_end = max((w["e"] for w in words if a <= (w["s"] + w["e"]) / 2 <= b), default=a)
