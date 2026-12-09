@@ -52,9 +52,8 @@ def analyse_file(path: str) -> dict:
         last = fr[-1]
         for k in out:
             out[k].append(ft[k])
-    p.wait()
-    if not out["sharp"]:
-        return {"fps": FPS, "n": 0}
+    if p.wait() != 0 or not out["sharp"]:  # don't cache a failure as "no frames"
+        raise RuntimeError("ffmpeg could not read the frames")
     res = {k: np.concatenate(v) for k, v in out.items()}
     return {"fps": FPS, "n": int(len(res["sharp"])),
             **{k: [round(float(x), 4) for x in res[k]] for k in ("sharp", "motion", "luma", "flat")},

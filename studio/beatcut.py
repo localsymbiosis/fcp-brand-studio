@@ -323,19 +323,35 @@ def fill(song: Song, i0: int, i1: int, fixed: int, style: str) -> list[tuple[int
                 out.append((a, k))
                 lead = k
             i = k  # a one-beat pickup with nothing before it: the first shot takes it (lead stays)
+        # a phrase rhythm instead of a metronome: in loud parts each 4-bar phrase
+        # opens on a longer hold, then cuts on the beat pair, with a quick
+        # fill in its last bar; quiet parts keep their long, even shots
+        pattern = [n]
+        if not fixed and n <= 2 and sec.get("level") == "high":
+            pattern = [4, 2, 2, 2, 2, 1, 1, 2] if n == 2 else [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]
+            while sum(pattern) * song.period > 0 and min(pattern) * song.period < 0.4:
+                pattern = [x * 2 for x in pattern]
+        pi = 0
         while i < j_end:
-            k = min(i + n, j_end)
-            if j_end - k and j_end - k < max(1, n // 2):  # a short leftover joins this shot
-                k = j_end
+            step = pattern[pi % len(pattern)]
+            if len(pattern) > 1 and song.phrase(i):
+                pi, step = 0, pattern[0]
+            pi += 1
+            k = min(i + step, j_end)
+            if j_end - k and j_end - k < max(1, min(pattern) // 2 if len(pattern) > 1 else n // 2):
+                k = j_end  # a short leftover joins this shot
             out.append((lead, k))
             i = lead = k
-        # build-up: the bar before a lift is cut twice as fast
+        # build-up: the last bar before a lift is cut twice as fast
         if not fixed and j_end < i1 and song.section(j_end).get("lift", 0) > 0.15 and out:
             a, b = out[-1]
-            if b - a >= 2:
-                half = max(1, (b - a) // 2 if b - a <= 4 else (b - a) // 4)
+            bar_start = max(a, b - 4)
+            if b - bar_start >= 2:
                 out.pop()
-                cur = a
+                if bar_start > a:
+                    out.append((a, bar_start))
+                half = max(1, (b - bar_start) // 2)
+                cur = bar_start
                 while cur < b:
                     out.append((cur, min(b, cur + half)))
                     cur += half
@@ -375,7 +391,9 @@ def beat_fx(song: Song, slots: list[tuple], look_tr: str, beat_fx_on: bool, styl
                 pulses = []
                 for k in range(a + 1, b):
                     bi = song.bi[k] if k < len(song.bi) else None
-                    if song.downbeat(k) or (bi is not None and bi in song.accents):
+                    # a held shot in a loud part breathes with the beat
+                    if song.downbeat(k) or (b - a >= 4 and song.period >= 0.45) or \
+                            (bi is not None and bi in song.accents):
                         pulses.append(round(song.grid[k] - song.grid[a], 3))
                 if pulses:
                     fx["pulses"] = pulses[:6]
