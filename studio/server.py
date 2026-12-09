@@ -110,13 +110,17 @@ class Handler(BaseHTTPRequestHandler):
 
     # routes ----------------------------------------------------------------
     def do_GET(self):
-        p = self.project
-        path = unquote(urlparse(self.path).path)
+        self.project_get(self.project, unquote(urlparse(self.path).path))
+
+    def do_POST(self):
+        self.project_post(self.project, urlparse(self.path).path)
+
+    def project_get(self, p: Project, path: str):
         if path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
             return
-        if path in ("/", "/roughcut"):
+        if path in ("", "/", "/roughcut"):
             return self._file(PLAYER_DIR / "roughcut.html")
         if path.startswith("/player/"):
             f = (PLAYER_DIR / path[len("/player/"):]).resolve()
@@ -150,9 +154,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self.jobs.get(path.rsplit("/", 1)[1], {"status": "unknown"}))
         return self._json({"error": "not found"}, 404)
 
-    def do_POST(self):
-        p = self.project
-        path = urlparse(self.path).path
+    def project_post(self, p: Project, path: str):
         try:
             data = self._body()
             if path == "/api/roughcut":
@@ -194,7 +196,7 @@ class Handler(BaseHTTPRequestHandler):
                         render.render_preview(p, log=lambda *_: None)
                         render.export_fcpxml(p)
                         render.export_edl(p)
-                        self.jobs[job] = {"status": "done", "url": "/renders/roughcut_preview.mp4"}
+                        self.jobs[job] = {"status": "done", "url": "renders/roughcut_preview.mp4"}
                     except Exception as e:  # surfaced to the player
                         self.jobs[job] = {"status": "error", "error": str(e)}
                 threading.Thread(target=work, daemon=True).start()

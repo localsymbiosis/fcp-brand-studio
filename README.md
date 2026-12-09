@@ -1,5 +1,17 @@
 # Staged editing workflow
 
+## Using the app (no Terminal)
+
+Open **Brand Studio** from Spotlight or `~/Applications`. Click **New project**, answer
+the questions (name, feel, survey questions, goals), pick the footage folder, and
+click **Create and start**. When the card says *Ready for review*, click **Review
+rough cut**. Projects live in `~/Movies/Brand Studio Projects`. Footage is linked,
+never moved or copied.
+
+Install or update on a Mac: `bash mac/install.sh` from a checkout of this repo.
+
+## Under the hood
+
 Footage in, rough cut for approval out. Each stage is locked before the next one
 starts, so changes happen at the cheapest level (timing before graphics,
 storyboard stills before rendered frames).

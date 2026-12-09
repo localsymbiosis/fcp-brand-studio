@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Brand Studio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#111214; --panel:#1a1c1f; --panel2:#202327; --line:#2a2d31; --text:#ecebe8; --dim:#8e9298;
+          --accent:#e8b04b; --ok:#5fbf7f; --bad:#e0736b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 -apple-system, system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:18px 32px; border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:19px; font-weight:650; letter-spacing:.2px; }
+  header .spacer { flex:1; }
+  button { background:#262a2f; color:var(--text); border:1px solid #353a41; border-radius:8px; padding:8px 14px;
+           font:inherit; cursor:pointer; }
+  button:hover { background:#2f343a; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#1d1606; font-weight:600; }
+  button.primary:hover { filter:brightness(1.06); }
+  button.ghost { background:transparent; border-color:transparent; color:var(--dim); }
+  button:disabled { opacity:.5; cursor:default; }
+  main { max-width:1040px; margin:0 auto; padding:28px 32px 80px; }
+  .empty { text-align:center; padding:90px 20px; color:var(--dim); }
+  .empty h2 { color:var(--text); font-weight:600; margin:0 0 8px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; display:flex; flex-direction:column; gap:10px; }
+  .card h3 { margin:0; font-size:16px; font-weight:600; }
+  .card .sub { color:var(--dim); font-size:13px; }
+  .bar { height:6px; background:#2a2e33; border-radius:3px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); transition:width .6s; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .badge { font-size:12px; padding:2px 8px; border-radius:10px; background:#2a2f36; color:#cfd5dc; }
+  .badge.ok { background:#1f3a2a; color:#8fe0aa; } .badge.err { background:#3d2220; color:#f3a59e; }
+  /* wizard */
+  #wiz { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:center; justify-content:center; padding:20px; }
+  #wiz .box { background:var(--panel); border:1px solid var(--line); border-radius:14px; width:min(760px, 100%);
+              max-height:92vh; display:flex; flex-direction:column; }
+  #wiz .head { padding:20px 26px 0; }
+  #wiz .steps { display:flex; gap:6px; margin-bottom:6px; }
+  #wiz .steps i { flex:1; height:4px; border-radius:2px; background:#2c3036; }
+  #wiz .steps i.on { background:var(--accent); }
+  #wiz .body { padding:10px 26px 10px; overflow:auto; }
+  #wiz .foot { display:flex; gap:10px; padding:16px 26px 20px; border-top:1px solid var(--line); }
+  #wiz h2 { font-size:20px; margin:10px 0 4px; font-weight:620; }
+  .hint { color:var(--dim); font-size:13.5px; margin:0 0 14px; }
+  label.f { display:block; font-size:13px; color:var(--dim); margin:14px 0 6px; }
+  input[type=text], textarea { width:100%; background:#141619; border:1px solid #33383f; color:var(--text);
+           border-radius:8px; padding:10px 12px; font:inherit; }
+  textarea { min-height:150px; resize:vertical; }
+  input:focus, textarea:focus { outline:none; border-color:var(--accent); }
+  .opts { display:flex; gap:10px; flex-wrap:wrap; }
+  .opt { border:1px solid #353a41; border-radius:10px; padding:10px 14px; cursor:pointer; user-select:none; }
+  .opt.on { border-color:var(--accent); background:#2a2416; }
+  /* folder picker */
+  .picker { border:1px solid var(--line); border-radius:10px; display:grid; grid-template-columns:150px 1fr; height:300px; overflow:hidden; }
+  .picker .side { border-right:1px solid var(--line); padding:8px; overflow:auto; background:#16181b; }
+  .picker .side div, .picker .list div { padding:6px 9px; border-radius:6px; cursor:pointer; font-size:14px;
+           white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .picker .side div:hover, .picker .list div:hover { background:#262a30; }
+  .picker .main { display:flex; flex-direction:column; min-width:0; }
+  .picker .crumb { padding:8px 10px; border-bottom:1px solid var(--line); font-size:13px; color:var(--dim);
+           white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .picker .list { flex:1; overflow:auto; padding:6px; }
+  .chosen { margin-top:10px; padding:10px 12px; border-radius:8px; background:#1d2a21; color:#a6e3b8; font-size:14px; display:none; }
+  details { margin-top:16px; } summary { cursor:pointer; color:var(--dim); }
+  .review dt { color:var(--dim); font-size:13px; margin-top:10px; } .review dd { margin:2px 0 0; white-space:pre-wrap; }
+  .err { color:var(--bad); font-size:14px; margin-top:8px; min-height:1em; }
+  .log { font:12px ui-monospace, monospace; color:var(--dim); white-space:pre-wrap; max-height:120px; overflow:auto; display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Brand Studio</h1>
+  <span class="spacer"></span>
+  <button class="primary" id="new">+ New project</button>
+  <button class="ghost" id="quit" title="Stop the app">Quit</button>
+</header>
+<main>
+  <div id="projects"></div>
+</main>
+
+<div id="wiz"><div class="box">
+  <div class="head"><div class="steps" id="steps"></div></div>
+  <div class="body" id="wbody"></div>
+  <div class="foot">
+    <button class="ghost" id="cancel">Cancel</button><span style="flex:1"></span>
+    <button id="back">Back</button><button class="primary" id="next">Next</button>
+  </div>
+</div></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let lib = null, pollT = null;
+
+async function refresh() {
+  lib = await (await fetch('/api/library')).json();
+  const box = $('#projects');
+  if (!lib.projects.length) {
+    box.innerHTML = `<div class="empty"><h2>No projects yet</h2><p>Start one, answer a few questions, point to your footage, and the rough cut is built for you.</p>
+      <p><button class="primary" onclick="openWizard()">+ New project</button></p></div>`;
+  } else {
+    box.innerHTML = '<div class="grid">' + lib.projects.map(card).join('') + '</div>';
+  }
+  clearTimeout(pollT);
+  if (lib.projects.some(p => p.job.status === 'running')) pollT = setTimeout(refresh, 2000);
+}
+function card(p) {
+  const j = p.job, href = '/p/' + encodeURIComponent(p.slug) + '/';
+  let status = '', actions = '';
+  if (j.status === 'running') {
+    status = `<div class="sub">${esc(j.message)}…</div><div class="bar"><i style="width:${Math.round((j.progress||0)*100)}%"></i></div>`;
+  } else if (j.status === 'error') {
+    status = `<div class="row"><span class="badge err">Something went wrong</span></div><div class="sub">${esc(j.message)}</div>
+      <div class="log" id="log-${esc(p.slug)}">${esc((j.log||[]).join('\n'))}</div>`;
+    actions = `<button class="primary" onclick="rerun('${esc(p.slug)}')">Try again</button>
+      <button class="ghost" onclick="document.getElementById('log-${esc(p.slug)}').style.display='block'">Details</button>`;
+  } else if (p.stats) {
+    status = `<div class="row">${p.approved ? '<span class="badge ok">Rough cut approved</span>' : '<span class="badge">Ready for review</span>'}
+      <span class="sub">${p.stats.enabled} clips · ${fmtMin(p.stats.cut_s)}</span></div>`;
+    actions = `<a href="${href}"><button class="primary">${p.approved ? 'Open rough cut' : 'Review rough cut'}</button></a>`;
+  } else {
+    status = `<div class="sub">Not processed yet</div>`;
+    actions = `<button class="primary" onclick="rerun('${esc(p.slug)}')">Start</button>`;
+  }
+  return `<div class="card"><h3>${esc(p.title)}</h3>${status}
+    <div class="row">${actions}<span style="flex:1"></span><button class="ghost" onclick="reveal('${esc(p.slug)}')">Show in Finder</button></div></div>`;
+}
+const fmtMin = s => s < 60 ? Math.round(s) + ' sec' : (s / 60).toFixed(1) + ' min';
+async function rerun(slug) { await fetch('/api/projects/' + encodeURIComponent(slug) + '/run', {method:'POST', body:'{}'}); setTimeout(refresh, 400); }
+async function reveal(slug) { await fetch('/api/projects/' + encodeURIComponent(slug) + '/reveal', {method:'POST', body:'{}'}); }
+$('#quit').onclick = async () => { await fetch('/api/quit', {method:'POST', body:'{}'});
+  document.body.innerHTML = '<div class="empty"><h2>Brand Studio has stopped</h2><p>Open it again from the app icon whenever you need it.</p></div>'; };
+
+// --- wizard -------------------------------------------------------------------
+const W = { step: 0, data: { title:'', creative_direction:'', formats:['16:9'], survey_questions:'', objectives:'', footage:'', references:'', broll:'' } };
+const STEPS = [
+  { title: "What's this video?", render: d => `
+      <p class="hint">A name and a sentence or two about the feel you want. This guides the edit, music and graphics later.</p>
+      <label class="f">Project name</label><input type="text" id="f-title" value="${esc(d.title)}" placeholder="e.g. Customer stories, December">
+      <label class="f">What's it for and how should it feel?</label>
+      <textarea id="f-dir" style="min-height:90px" placeholder="e.g. Testimonial video for our website. Warm and honest, calm pacing, like reference video A.">${esc(d.creative_direction)}</textarea>
+      <label class="f">Where will it be posted?</label>
+      <div class="opts">${[['16:9','YouTube / website (wide)'],['9:16','Shorts / Reels / TikTok (vertical)'],['1:1','Square feed post']].map(([k,l]) =>
+        `<div class="opt ${d.formats.includes(k)?'on':''}" data-fmt="${k}">${l}</div>`).join('')}</div>`,
+    read: d => { d.title = $('#f-title').value.trim(); d.creative_direction = $('#f-dir').value.trim(); },
+    check: d => d.title ? '' : 'Give the project a name.' },
+  { title: 'What questions did you ask?', render: d => `
+      <p class="hint">One per line. They don't need to match word for word; the app finds where each was asked and groups every answer under its question. Leave blank if there were no set questions.</p>
+      <textarea id="f-q" placeholder="What made you choose us?\nHow has it changed your day-to-day?\nWhat would you tell someone who's on the fence?">${esc(d.survey_questions)}</textarea>`,
+    read: d => { d.survey_questions = $('#f-q').value; } },
+  { title: 'What should the video get across?', render: d => `
+      <p class="hint">The points or goals you want viewers to come away with, one per line. Answers that touch on each get tagged so they're easy to find. Optional.</p>
+      <textarea id="f-o" placeholder="Saves time\nGreat support\nWorth the price">${esc(d.objectives)}</textarea>`,
+    read: d => { d.objectives = $('#f-o').value; } },
+  { title: 'Where is the footage?', render: d => `
+      <p class="hint">Pick the folder with your camera and audio files. Subfolders are included. Your files stay where they are; nothing is moved or copied.</p>
+      <div id="pick-footage"></div><div class="chosen" id="chosen-footage"></div>
+      <details><summary>Optional: reference videos or b-roll in other folders</summary>
+        <label class="f">Reference videos (style you want to match)</label><div id="pick-references"></div><div class="chosen" id="chosen-references"></div>
+        <label class="f">B-roll</label><div id="pick-broll"></div><div class="chosen" id="chosen-broll"></div>
+      </details>`,
+    after: d => { picker('footage', d); picker('references', d); picker('broll', d); },
+    read: () => {}, check: d => d.footage ? '' : 'Choose the footage folder.' },
+  { title: 'Ready to go', render: d => `
+      <p class="hint">The app will sort the footage, sync separate audio, transcribe every word, find your questions and cut out dead air and filler words. Long shoots can take a while; you can close this window and come back.</p>
+      <dl class="review">
+        <dt>Project</dt><dd>${esc(d.title)}</dd>
+        ${d.creative_direction ? `<dt>Feel</dt><dd>${esc(d.creative_direction)}</dd>` : ''}
+        <dt>Questions</dt><dd>${esc(lines(d.survey_questions).join('\n') || 'None, keep it in shooting order')}</dd>
+        ${lines(d.objectives).length ? `<dt>Goals</dt><dd>${esc(lines(d.objectives).join('\n'))}</dd>` : ''}
+        <dt>Footage</dt><dd>${esc(d.footage)}</dd>
+      </dl><div class="err" id="werr"></div>` },
+];
+const lines = t => String(t||'').split('\n').map(s => s.trim()).filter(Boolean);
+function openWizard() { W.step = 0; W.data = { title:'', creative_direction:'', formats:['16:9'], survey_questions:'', objectives:'', footage:'', references:'', broll:'' }; $('#wiz').style.display = 'flex'; showStep(); }
+$('#new').onclick = openWizard;
+$('#cancel').onclick = () => $('#wiz').style.display = 'none';
+function showStep() {
+  const s = STEPS[W.step];
+  $('#steps').innerHTML = STEPS.map((_, i) => `<i class="${i <= W.step ? 'on' : ''}"></i>`).join('');
+  $('#wbody').innerHTML = `<h2>${s.title}</h2>` + s.render(W.data) + '<div class="err" id="serr"></div>';
+  $('#back').style.visibility = W.step ? 'visible' : 'hidden';
+  $('#next').textContent = W.step === STEPS.length - 1 ? 'Create and start' : 'Next';
+  document.querySelectorAll('[data-fmt]').forEach(o => o.onclick = () => {
+    const f = o.dataset.fmt, F = W.data.formats; o.classList.toggle('on');
+    W.data.formats = F.includes(f) ? F.filter(x => x !== f) : [...F, f]; });
+  s.after && s.after(W.data);
+  const first = $('#wbody input[type=text], #wbody textarea'); first && first.focus();
+}
+$('#back').onclick = () => { STEPS[W.step].read?.(W.data); W.step--; showStep(); };
+$('#next').onclick = async () => {
+  const s = STEPS[W.step]; s.read?.(W.data);
+  const msg = s.check?.(W.data); if (msg) { $('#serr').textContent = msg; return; }
+  if (W.step < STEPS.length - 1) { W.step++; showStep(); return; }
+  $('#next').disabled = true; $('#next').textContent = 'Starting…';
+  const r = await fetch('/api/projects', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(W.data)});
+  const j = await r.json(); $('#next').disabled = false;
+  if (!r.ok) { $('#werr').textContent = j.error; $('#next').textContent = 'Create and start'; return; }
+  $('#wiz').style.display = 'none'; refresh();
+};
+
+async function picker(key, d) {
+  const host = $('#pick-' + key); if (!host) return;
+  host.innerHTML = `<div class="picker"><div class="side"></div><div class="main"><div class="crumb"></div><div class="list"></div>
+    <div style="padding:8px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center">
+      <span class="sub here" style="flex:1;color:var(--dim);font-size:13px"></span><button class="primary use">Use this folder</button></div></div></div>`;
+  const go = async path => {
+    const b = await (await fetch('/api/browse' + (path ? '?path=' + encodeURIComponent(path) : ''))).json();
+    host.querySelector('.side').innerHTML = b.shortcuts.map(s => `<div data-p="${esc(s.path)}">${esc(s.name)}</div>`).join('');
+    host.querySelector('.crumb').textContent = b.path.replace(b.home, '~');
+    host.querySelector('.list').innerHTML = (b.parent ? `<div data-p="${esc(b.parent)}">⤴︎ Up one level</div>` : '') +
+      b.dirs.map(x => `<div data-p="${esc(x.path)}">📁 ${esc(x.name)}</div>`).join('') +
+      (!b.dirs.length ? '<div style="color:var(--dim);cursor:default">No subfolders</div>' : '');
+    host.querySelector('.here').textContent = b.media_here ? `${b.media_here} video/audio files in this folder` : '';
+    host.querySelectorAll('[data-p]').forEach(el => el.onclick = () => go(el.dataset.p));
+    host.querySelector('.use').onclick = async () => {
+      const c = await (await fetch('/api/count?path=' + encodeURIComponent(b.path))).json();
+      const out = $('#chosen-' + key);
+      out.style.display = 'block';
+      if (!c.files) { out.style.background = '#3d2220'; out.style.color = '#f3a59e';
+        out.textContent = `No video or audio files in ${b.path.replace(b.home, '~')}. Pick another folder.`; d[key] = ''; return; }
+      out.style.background = ''; out.style.color = '';
+      d[key] = b.path;
+      out.textContent = `✓ ${b.path.replace(b.home, '~')}: ${c.files}${c.partial ? '+' : ''} files, ${c.gb} GB`;
+    };
+  };
+  go(d[key] || (key === 'footage' ? (lib?.root ? null : null) : null));
+  if (d[key]) { const out = $('#chosen-' + key); out.style.display = 'block'; out.textContent = '✓ ' + d[key]; }
+}
+refresh();
+</script>
+</body>
+</html>

@@ -135,11 +135,17 @@ def sync_audio(project: Project, media: list[dict]) -> list[dict]:
     return pairs
 
 
-def ingest(project: Project, proxies: bool = True, log=print) -> list[dict]:
+def ingest(project: Project, proxies: bool = True, log=print, progress=None) -> list[dict]:
     project.set_stage("ingest", "running")
     old = {m["id"]: m for m in project.read_json(project.media_index_path, []) or []}
     media = []
-    for item in scan(project):
+    items = scan(project)
+    if not items:
+        project.set_stage("ingest", "error", error="no video or audio files found")
+        raise ValueError("No video or audio files were found in the footage folder.")
+    for n, item in enumerate(items):
+        if progress:
+            progress(n / len(items))
         src = project.root / item["path"]
         prev = old.get(item["id"], {})
         stat = src.stat()

@@ -59,6 +59,7 @@
 </head>
 <body>
 <header>
+  <a id="home" href="/" title="All projects" style="color:var(--dim);text-decoration:none;display:none">← Projects</a>
   <h1 id="title">Rough cut</h1>
   <span class="stats" id="stats"></span>
   <span class="spacer"></span>
@@ -93,6 +94,7 @@
 <div id="toast"></div>
 <script>
 const $ = s => document.querySelector(s);
+const BASE = location.pathname.replace(/\/(roughcut)?$/, '');
 const v = $('#v');
 let P = null, rc = null, media = {}, seq = [], total = 0, cur = 0, playing = false, curMedia = null;
 let undo = [], saveTimer = null, peaks = {}, scale = 20;
@@ -101,13 +103,14 @@ const fmt = t => { t = Math.max(0, t); const m = Math.floor(t/60); return m + ':
 const toast = msg => { const e = $('#toast'); e.textContent = msg; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(() => e.style.display='none', 2500); };
 
 async function load() {
-  P = await (await fetch('/api/project')).json();
+  P = await (await fetch(BASE + '/api/project')).json();
+  if (BASE.startsWith('/p/')) $('#home').style.display = '';
   rc = P.roughcut;
   P.media.forEach(m => media[m.id] = m);
   $('#title').textContent = P.title + ' — rough cut';
   if (!rc) { $('#clips').textContent = 'No rough cut yet. Run: studio parse'; return; }
   await Promise.all([...new Set(rc.clips.map(c => c.media))].map(async id => {
-    try { peaks[id] = await (await fetch('/api/peaks/' + id)).json(); } catch { }
+    try { peaks[id] = await (await fetch(BASE + '/api/peaks/' + id)).json(); } catch { }
   }));
   rebuild(); renderClips(); renderNotes(); draw();
   if (seq.length) await loadPiece(0, seq[0].in);
@@ -140,7 +143,7 @@ function change(fn) {
 function scheduleSave() {
   $('#save').textContent = 'Unsaved'; clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    const r = await fetch('/api/roughcut', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(rc)});
+    const r = await fetch(BASE + '/api/roughcut', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(rc)});
     $('#save').textContent = r.ok ? 'Saved' : 'Save failed';
   }, 600);
 }
@@ -148,7 +151,7 @@ function scheduleSave() {
 // --- playback ---------------------------------------------------------------
 async function setMedia(id) {
   if (curMedia === id) return;
-  curMedia = id; v.src = '/media/' + id;
+  curMedia = id; v.src = BASE + '/media/' + id;
   await new Promise(r => v.addEventListener('loadedmetadata', r, {once:true}));
 }
 async function loadPiece(i, srcT) {
@@ -330,22 +333,22 @@ $('#undo').onclick = doUndo;
 function doUndo() { if (!undo.length) return; rc.clips = JSON.parse(undo.pop()); rc.approved = false; rebuild(); renderClips(); draw(); scheduleSave(); }
 $('#approve').onclick = async () => {
   clearTimeout(saveTimer);
-  await fetch('/api/roughcut', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(rc)});
-  await fetch('/api/approve', {method:'POST', body:'{}'}); rc.approved = true; rebuild();
+  await fetch(BASE + '/api/roughcut', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(rc)});
+  await fetch(BASE + '/api/approve', {method:'POST', body:'{}'}); rc.approved = true; rebuild();
   toast('Rough cut approved. Tell Claude to start the edit.'); };
 $('#render').onclick = async () => {
   $('#render').disabled = true; $('#render').textContent = 'Rendering…';
-  const {job} = await (await fetch('/api/render', {method:'POST', body:'{}'})).json();
-  const poll = async () => { const j = await (await fetch('/api/job/' + job)).json();
+  const {job} = await (await fetch(BASE + '/api/render', {method:'POST', body:'{}'})).json();
+  const poll = async () => { const j = await (await fetch(BASE + '/api/job/' + job)).json();
     if (j.status === 'running') return setTimeout(poll, 1500);
     $('#render').disabled = false; $('#render').textContent = 'Render preview';
-    if (j.status === 'done') { toast('Preview rendered; FCPXML + EDL in deliverables/'); window.open(j.url, '_blank'); }
+    if (j.status === 'done') { toast('Preview rendered; FCPXML + EDL in deliverables/'); window.open(BASE + '/' + j.url, '_blank'); }
     else toast('Render failed: ' + (j.error || '')); };
   poll(); };
 // notes
 async function addNote() { const text = $('#note').value.trim(); if (!text) return;
   const s = seq[cur];
-  const n = await (await fetch('/api/notes', {method:'POST', headers:{'Content-Type':'application/json'},
+  const n = await (await fetch(BASE + '/api/notes', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({t: recNow(), clip: s ? rc.clips[s.ci].id : null, text, stage:'rough_cut'})})).json();
   P.notes.push(n); $('#note').value = ''; renderNotes(); draw(); }
 function renderNotes() { $('#notelist').innerHTML = (P.notes || []).filter(n => n.stage === 'rough_cut')

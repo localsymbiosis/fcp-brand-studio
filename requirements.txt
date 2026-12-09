@@ -1,0 +1,4 @@
+numpy
+faster-whisper
+static-ffmpeg
+mlx-whisper; platform_system == "Darwin" and platform_machine == "arm64"
