@@ -280,7 +280,11 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
                 fit = [f"scale={W}:{H}"]
             # camera motion: punch-in on jump cuts (cropped from the full-res
             # source, so it stays sharp) and a slow push-in on longer shots
-            pre, post = ed.zoom_filters(pl["zoom"], pl["push"], span, W, H)
+            # a punch-in is cropped from the source: never enlarge it past what the
+            # source can give (that's what made footage look soft)
+            src_short = min(m.get("width") or W, m.get("height") or H) or min(W, H)
+            zmax = max(1.05, src_short / min(W, H))
+            pre, post = ed.zoom_filters(min(pl["zoom"], zmax), pl["push"], span, W, H)
             vf = geo + pre + fit + post + [f"fps={fps}"]
             if grade:
                 vf.append(grade)

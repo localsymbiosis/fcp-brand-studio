@@ -336,6 +336,8 @@ def plan(edl: list[dict], clips: dict, look: dict) -> list[dict]:
                 kind = "continuous"  # no visible cut: same frame continues
             elif kind == "clip" and not c.get("question_id") and abs(p["in"] - q["out"]) > 20:
                 kind = "section"  # a big jump through the take: the story moves on
+        if c.get("kind") in ("beat", "highlight"):
+            kind = "beat"  # beat edit: straight cuts on the music, every shot framed full
         trans, tdur = None, 0.0
         if kind in ("section", "camera") and look["xfade"]:
             prev_len = edl[i - 1]["out"] - edl[i - 1]["in"]
@@ -344,7 +346,7 @@ def plan(edl: list[dict], clips: dict, look: dict) -> list[dict]:
                 trans = look["xfade"]
             else:
                 tdur = 0.0
-        if kind in ("start", "section", "camera"):
+        if kind in ("start", "section", "camera", "beat"):
             zoom = 1.0
         elif kind in ("jump", "clip") and look["punch"] > 1.001:
             zoom = look["punch"] if zoom == 1.0 else 1.0  # punch in / back out on each jump cut
