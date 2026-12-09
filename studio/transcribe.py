@@ -83,6 +83,30 @@ def _prompt(vocab: str = "") -> str:
     return (FILLER_PROMPT + (" " + words if words else "")).strip()
 
 
+def drop_unheard(tr: dict, sounds: dict | None, offset: float = 0.0) -> None:
+    """Whisper's favourite inventions ("Thank you.", "Thanks for watching")
+    over music: drop them when Apple's sound classifier heard no voice there,
+    and drop slow, sparse segments with no voice under them."""
+    if not sounds or "speech" not in sounds:
+        return
+    sp = sounds["speech"]
+
+    def heard(s, e):
+        return any(a < e + 0.3 and b > s - 0.3 for a, b in sp)
+    bad = []
+    for seg in tr["segments"]:
+        s, e = seg["s"] + offset, seg["e"] + offset
+        n = len(seg["text"].split())
+        if heard(s, e):
+            continue
+        if HALLUCINATIONS.match(seg["text"].strip()) or (e - s > 2 and n / (e - s) < 1.2):
+            bad.append((seg["s"], seg["e"]))
+    if not bad:
+        return
+    tr["segments"] = [x for x in tr["segments"] if (x["s"], x["e"]) not in bad]
+    tr["words"] = [w for w in tr["words"] if not any(a - 0.05 <= w["s"] and w["e"] <= b + 0.05 for a, b in bad)]
+
+
 def keep_segment(seg: dict) -> bool:
     if HALLUCINATIONS.match(seg.get("text", "").strip()) and seg.get("no_speech_prob", 0) > 0.2:
         return False
@@ -198,7 +222,26 @@ def transcribe(project: Project, model: str = "small", backend: str = "faster-wh
         regions = detect_speech(wav)
         if regions == []:
             return {"language": language, "words": [], "segments": [], "no_speech": True}
-        return BACKENDS[backend](wav, model, language, cb, regions=regions, vocab=vocab)
+        # the models don't report progress over clipped regions: estimate it
+        import threading
+        import time as _t
+        stop = threading.Event()
+        span = sum(b - a for a, b in regions) if regions else (m.get("duration") or 60)
+        expected = 8 + span * 0.25
+        t0 = _t.time()
+
+        def ticker():
+            while not stop.wait(1.0):
+                if cb:
+                    try:
+                        cb(min(0.95, (_t.time() - t0) / expected))
+                    except Exception:  # noqa: BLE001
+                        return
+        threading.Thread(target=ticker, daemon=True).start()
+        try:
+            return BACKENDS[backend](wav, model, language, None, regions=regions, vocab=vocab)
+        finally:
+            stop.set()
     project.set_stage("transcribe", "running")
     results = {}
     for m in media:
@@ -219,6 +262,7 @@ def transcribe(project: Project, model: str = "small", backend: str = "faster-wh
             src_wav, offset = by_id[sync["media"]]["wav"], sync["offset"]
         log(f"transcribe {m['path']}" + (f" (clean audio, {offset:+.3f}s)" if offset else ""))
         tr = run(project.root / src_wav, m)
+        drop_unheard(tr, project.read_json(project.work / "sounds" / f"{m['id']}.json"), offset=0.0)
         if offset:
             for w in tr["words"]:
                 w["s"], w["e"] = round(w["s"] + offset, 3), round(w["e"] + offset, 3)

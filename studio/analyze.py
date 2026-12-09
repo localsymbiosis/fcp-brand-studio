@@ -69,6 +69,14 @@ MUSIC_LABELS = {"music", "musical_instrument", "guitar", "piano", "drum", "drum_
                 "humming", "electric_piano", "hammond_organ", "steelpan", "ukulele", "banjo", "mandolin", "sitar",
                 "zither", "harmonica", "accordion", "saxophone", "clarinet", "trombone", "french_horn",
                 "tubular_bells", "wind_chime", "rhythm", "beat"}
+# Sounds worth showing when there's music under everything: real-world things,
+# not instrument timbres the classifier mistakes for phones, bowls or dryers.
+REAL_WORLD = ("hammer", "saw", "chainsaw", "drill", "power_tool", "wood", "chopping", "knock", "door",
+              "footsteps", "laughter", "applause", "cheering", "crowd", "dog", "bark", "cat", "bird", "rooster",
+              "wind", "rain", "thunder", "water", "stream", "ocean", "fire", "crackle", "engine", "car", "truck",
+              "vehicle", "motorcycle", "train", "aircraft", "helicopter", "boat", "tools", "scrape", "sanding",
+              "typing", "writing", "click", "breathing", "cough", "sneeze", "clapping", "children", "baby",
+              "glass", "dishes", "cutlery", "frying", "sizzle", "chewing", "zipper", "keys", "coin")
 # things the classifier "hears" in music beds; ignore unless very confident
 UNLIKELY = {"foghorn", "telephone", "ringtone", "vacuum_cleaner", "blender", "hair_dryer", "siren",
             "alarm_clock", "smoke_detector", "civil_defense_siren", "air_horn", "telephone_bell_ringing"}
@@ -82,13 +90,20 @@ def summarize_sounds(windows: list[dict], min_conf: float = 0.35) -> dict:
     """Merge per-window classes into events: [{s, e, label, conf}], plus how
     much of the clip has music under it."""
     events: list[dict] = []
-    music = 0
+    music = sum(1 for w in windows if any(l[0] in MUSIC_LABELS and l[1] >= 0.3 for l in w.get("labels") or []))
+    music_heavy = bool(windows) and music / len(windows) > 0.6
     for w in windows:
         labels = w.get("labels") or []
-        if any(l[0] in MUSIC_LABELS and l[1] >= 0.3 for l in labels):
-            music += 1
-        top = next((l for l in labels if l[0] not in QUIET_LABELS and l[0] not in MUSIC_LABELS
-                    and l[1] >= (0.7 if l[0] in UNLIKELY else min_conf)), None)
+        mscore = max((l[1] for l in labels if l[0] in MUSIC_LABELS), default=0)
+
+        def ok(l):
+            if l[0] in QUIET_LABELS or l[0] in MUSIC_LABELS or l[1] < min_conf:
+                return False
+            real = any(k in l[0] for k in REAL_WORLD)
+            if music_heavy or mscore > 0.5:
+                return real and l[1] >= (min_conf if mscore <= 0.5 else 0.5)
+            return l[1] >= 0.7 if l[0] in UNLIKELY else True
+        top = next((l for l in labels if ok(l)), None)
         if not top:
             continue
         name = pretty(top[0])
@@ -99,10 +114,10 @@ def summarize_sounds(windows: list[dict], min_conf: float = 0.35) -> dict:
             events.append({"s": w["s"], "e": w["e"], "label": name, "conf": top[1]})
     # a single window is often a misfire; keep it only when the classifier is sure
     events = [e for e in events if e["e"] - e["s"] > 1.6 or e["conf"] >= 0.6]
-    speech = [w["s"] for w in windows if any(l[0] in QUIET_LABELS - {"silence", "music"} and l[1] >= 0.3
-                                            for l in w.get("labels") or [])]
+    speech = [[w["s"], w["e"]] for w in windows if any(l[0] in QUIET_LABELS - {"silence", "music"} and l[1] >= 0.25
+                                                     for l in w.get("labels") or [])]
     return {"events": events, "music_ratio": round(music / len(windows), 3) if windows else 0.0,
-            "speech_windows": len(speech)}
+            "speech": speech}
 
 
 def sounds_path(project: Project, mid: str) -> Path:

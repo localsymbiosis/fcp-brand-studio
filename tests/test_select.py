@@ -45,3 +45,22 @@ def test_no_questions_picks_moments():
     clips = [clip("unmatched", None, ws[a:b]) for a, b in chunks]
     select_best(clips, target_s=None, by_question=False)
     assert [c["enabled"] for c in clips] == [True, False, True]
+
+
+def test_hallucinations_dropped_where_no_voice_heard():
+    from studio.transcribe import drop_unheard
+    tr = {"segments": [{"s": 8.0, "e": 9.0, "text": "Thank you."}, {"s": 50.0, "e": 52.0, "text": "Maybe it's overheating."},
+                       {"s": 60.0, "e": 61.0, "text": "Thank you."}],
+          "words": [{"w": "Thank", "s": 8.1, "e": 8.4}, {"w": "you.", "s": 8.4, "e": 8.8},
+                    {"w": "Maybe", "s": 50.1, "e": 50.4}, {"w": "Thank", "s": 60.1, "e": 60.4}]}
+    drop_unheard(tr, {"speech": [[49.5, 52.5], [59.8, 61.2]]})
+    assert [s["s"] for s in tr["segments"]] == [50.0, 60.0]
+    assert [w["s"] for w in tr["words"]] == [50.1, 60.1]
+
+
+def test_music_bed_sound_labels():
+    from studio.analyze import summarize_sounds
+    win = [{"s": i * 0.75, "e": i * 0.75 + 1.5, "labels": [["music", 0.8], ["ringtone", 0.9]]} for i in range(10)]
+    win += [{"s": 8 + i * 0.75, "e": 9.5 + i * 0.75, "labels": [["music", 0.4], ["hammer", 0.6]]} for i in range(3)]
+    out = summarize_sounds(win)
+    assert [e["label"] for e in out["events"]] == ["hammer"] and out["music_ratio"] > 0.9
