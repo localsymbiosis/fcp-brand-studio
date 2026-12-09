@@ -569,6 +569,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def sound_state(p: Project) -> dict:
     from . import analyze
+    from . import edit
     from . import music
     snd = music.load_sound(p)
     media = p.read_json(p.media_index_path, []) or []
@@ -591,7 +592,10 @@ def sound_state(p: Project) -> dict:
             "epidemic": bool(music.get_key()), "key_link": music.KEY_LINK, "caps": caps,
             "events": events, "modes": modes, "sfx_ideas": music.sfx_ideas(all_events),
             "formats": p.brief.get("formats") or ["16:9"],
-            "query": snd.get("query") or music.music_query(p.brief)}
+            "query": snd.get("query") or music.music_query(p.brief),
+            "look": edit.resolve(snd, p.brief), "auto_style": edit.auto_style(p.brief),
+            "styles": {k: v["label"] for k, v in edit.STYLES.items()},
+            "transition_labels": edit.TRANSITION_LABELS, "motion_labels": edit.MOTION_LABELS}
 
 
 def serve(project: Project, port: int = 8765, open_browser: bool = True) -> ThreadingHTTPServer:

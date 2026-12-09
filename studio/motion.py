@@ -22,6 +22,9 @@ PRESETS = {
     "tracking": "Cinematic tracking",
     "hud": "HUD frame",
     "wipe": "Wipe reveal",
+    "rise": "Word rise",
+    "focus": "Focus pull",
+    "underline": "Underline",
 }
 POSITIONS = ["upper-left", "upper-right", "center", "lower-left", "lower-center", "lower-right"]
 SIZES = {"s": 3.4, "m": 4.8, "l": 6.8, "xl": 9.5}  # % of the frame's short side
@@ -214,6 +217,21 @@ def ass_events(texts: list[dict], kit: dict, W: int, H: int) -> list[str]:
                          f"\\t(0,650,0.6,\\clip({left - size:.0f},0,{r:.0f},{H}))\\fad(0,{out})}}{_e(text)}")
             add(5, a, a + 0.65, f"{{\\an7\\move({left - size:.0f},{y:.0f},{r:.0f},{y:.0f})\\1c{acc}\\bord0\\shad0"
                                 f"\\p1}}{_rect(max(2, size * 0.08), size * 1.2)}")
+        elif p == "rise":  # the line drifts up into place while its words fade in one by one
+            parts = []
+            for i, word in enumerate(text.split()):
+                t0 = i * 80
+                parts.append(f"{{\\alpha&HFF&\\t({t0},{t0 + 260},\\alpha&H00&)}}{_e(word)} ")
+            add(4, a, b, f"{{{base}\\move({x:.0f},{y + size * 0.55:.0f},{x:.0f},{y:.0f},0,520)\\fad(0,{out})}}"
+                         f"{''.join(parts).rstrip()}")
+        elif p == "focus":  # a rack focus: soft and slightly large, settling sharp
+            add(4, a, b, f"{{{base}{pos}\\blur12\\fscx108\\fscy108\\alpha&HFF&"
+                         f"\\t(0,650,0.5,\\blur0\\fscx100\\fscy100\\alpha&H00&)\\fad(0,{out})}}{_e(text)}")
+        elif p == "underline":  # text fades up, an accent rule draws itself underneath
+            th = max(3, size * 0.09)
+            add(4, a, b, f"{{{base}{pos}\\fad(300,{out})}}{_e(text)}")
+            add(5, a, b, f"{{\\an7\\pos({left:.0f},{y + size * 1.18:.0f})\\1c{acc}\\bord0\\shad0\\fscx0"
+                         f"\\t(120,620,0.5,\\fscx100)\\fad(0,{out})\\p1}}{_rect(w, th)}")
         else:  # fade
             add(4, a, b, f"{{{base}{pos}\\fad(300,{out})}}{_e(text)}")
         if t["sub"]:

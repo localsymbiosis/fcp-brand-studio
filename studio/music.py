@@ -395,7 +395,10 @@ DEFAULT_SOUND = {
     "voiceovers": [],       # [{id, file (work/voiceover), at (timeline s), dur, db}] recorded in the studio
     "fit": "cut_to_music",  # cut_to_music: the song plays whole and cuts land on its beat; fit_music: song edited to the cut
     "snap_every": 1,        # cut on every beat (1), every 2 beats or every bar (4)
-    "transitions": "cut",   # cut | dip (short dip to black on the beat at camera changes)
+    "transitions": "auto",  # auto | cut | dissolve | dip | flash | whip | zoom | blur | slide (see edit.TRANSITIONS)
+    "transition_s": None,   # length of each transition (None: the editing style's own)
+    "motion": "auto",       # camera motion: auto | off | subtle | dynamic (punch-ins on jump cuts, slow push-ins)
+    "edit_style": "auto",   # auto (from the brief) | calm | balanced | dynamic
     "whoosh": False,        # a soft whoosh at each new question
     "whoosh_file": None,
     "mix": {},              # channel strips: voice / music / sfx / master (see MIX_DEFAULT)
@@ -549,6 +552,66 @@ def beat_offset(sound: dict) -> float:
     return float(sound.get("music_offset") or 0) - float(sound.get("music_start") or 0)
 
 
+XFADE = 0.03  # seconds of overlap each side of a cut in the dialogue
+
+
+def _read_pcm(path: Path) -> np.ndarray:
+    import wave
+    with wave.open(str(path), "rb") as f:
+        x = np.frombuffer(f.readframes(f.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+        return x.reshape(-1, f.getnchannels())
+
+
+def assemble_dialogue(plan: list[dict], parts: list, out: Path, sr: int, total: float) -> Path:
+    """Lay each piece's audio on the timeline, crossfading every cut: equal
+    power between different moments, equal gain where the source simply
+    continues (so there is no bump)."""
+    import wave
+    n = int(round(total * sr)) + 1
+    buf = np.zeros((n, 2), np.float32)
+    for i, (p, (path, pre, src)) in enumerate(zip(plan, parts)):
+        if src is None or not Path(path).exists():
+            continue
+        x = _read_pcm(path)
+        if x.shape[1] == 1:
+            x = np.repeat(x, 2, axis=1)
+        at = int(round((p["rec_in"] - pre) * sr))
+        prev_ok = i > 0 and parts[i - 1][2] is not None
+        next_ok = i + 1 < len(plan) and parts[i + 1][2] is not None
+        contin_in = prev_ok and plan[i - 1]["media"]["id"] == p["media"]["id"] and abs(plan[i - 1]["out"] - p["in"]) < 0.01
+        contin_out = next_ok and plan[i + 1]["media"]["id"] == p["media"]["id"] and abs(plan[i + 1]["in"] - p["out"]) < 0.01
+        g = np.ones(len(x), np.float32)
+        h_in, h_out, short = int(round(pre * sr)), int(round(XFADE * sr)), int(0.006 * sr)
+
+        def ramp(k, contin):
+            r = np.linspace(0, 1, max(1, k), dtype=np.float32)
+            return r if contin else np.sin(r * np.pi / 2)
+        if prev_ok and h_in:
+            k = min(2 * h_in, len(x) // 2)
+            g[:k] = ramp(k, contin_in)
+        else:  # nothing before: silent handle, then a short fade in
+            g[:h_in] = 0
+            g[h_in:h_in + short] = ramp(short, False)[:len(g[h_in:h_in + short])]
+        if next_ok:
+            k = min(2 * h_out, len(x) // 2)
+            g[len(x) - k:] *= ramp(k, contin_out)[::-1]
+        else:
+            g[max(0, len(x) - h_out):] = 0
+            e = max(0, len(x) - h_out)
+            g[max(0, e - short):e] *= ramp(short, False)[::-1][-(e - max(0, e - short)):] if e else 1
+        x = x * g[:, None]
+        a, b = max(0, at), min(n, at + len(x))
+        if b > a:
+            buf[a:b] += x[a - at:b - at]
+    pcm = (np.clip(buf, -1, 1) * 32767).astype(np.int16)
+    with wave.open(str(out), "wb") as f:
+        f.setnchannels(2)
+        f.setsampwidth(2)
+        f.setframerate(sr)
+        f.writeframes(pcm.tobytes())
+    return out
+
+
 def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Path, tail: float = 0.0,
               final: bool = True, log=print) -> Path:
     """The edit's whole soundtrack as one WAV: dialogue (original, voice-only
@@ -560,7 +623,7 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
     sr = 48000 if final else 24000
     plan = plan_audio(project, edl, rc, sound)
     total = edl[-1]["rec_out"] if edl else 0.0
-    fade = 0.02
+    xf = XFADE
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
         parts = []
@@ -583,23 +646,22 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
                     start = p["in"] - sync["offset"]
                 elif m.get("has_audio", True):
                     src = project.root / (m["path"] if final or not m.get("wav") else m["wav"])
+            # a few ms of handle either side, so neighbouring pieces crossfade
+            # instead of butting together (no clicks, no gaps, no "chop")
+            pre = min(xf, max(0.0, start)) if src is not None else 0.0
+            span = dur + pre + xf
             if src is None:
-                cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"anullsrc=r={sr}:cl=stereo",
-                       "-t", f"{dur:.3f}", str(part)]
-            else:
-                cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-t", f"{dur:.3f}",
-                       "-i", str(src), "-vn", "-af",
-                       f"afade=t=in:d={fade},afade=t=out:st={max(0, dur - fade):.3f}:d={fade},"
-                       f"aresample={sr},apad=whole_dur={dur:.3f}",
-                       "-ac", "2", "-ar", str(sr), "-t", f"{dur:.3f}", str(part)]
+                parts.append((part, 0.0, None))
+                continue
+            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0.0, start - pre):.3f}", "-t", f"{span:.3f}",
+                   "-i", str(src), "-vn", "-af", f"aresample={sr},apad=whole_dur={span:.3f}",
+                   "-ac", "2", "-ar", str(sr), "-t", f"{span:.3f}", "-c:a", "pcm_s16le", str(part)]
             r = subprocess.run(low_priority(cmd), capture_output=True, text=True)
             if r.returncode != 0:
                 raise RuntimeError(r.stderr[-1500:])
-            parts.append(part)
-        (tdp / "list.txt").write_text("".join(f"file '{x.name}'\n" for x in parts))
+            parts.append((part, pre, src))
         dlg = tdp / "dialogue.wav"
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt",
-                        "-c", "pcm_s16le", str(dlg)], check=True, capture_output=True, cwd=td)
+        assemble_dialogue(plan, parts, dlg, sr, total)
         length = total + tail
         if sound.get("voiceovers"):
             from .capture import mix_voiceovers

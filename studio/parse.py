@@ -174,12 +174,24 @@ def build_pieces(words: list[dict], start: float, end: float, min_silence: float
     return [[round(a, 3), round(b, 3)] for a, b in pieces if b - a > 0.05]
 
 
+def clean_pieces(words: list[dict], start: float, end: float, cfg: dict, energy=None) -> list[list[float]]:
+    """build_pieces, then the editor's pass: no micro-pieces or pointless cuts,
+    and every cut point moved into the quietest moment nearby."""
+    from . import edit
+    pieces = build_pieces(words, start, end, cfg["min_silence_s"], cfg["pad_s"])
+    if not cfg.get("clean_cuts", True):
+        return pieces
+    return edit.snap_to_quiet(edit.refine_pieces(pieces, words), words, energy)
+
+
 def score_clip(c: dict) -> float:
-    """0..1+: fluent, confident, well-sized answers that hit an objective rank
-    highest."""
+    """0..1+: fluent, confident, well-sized answers that hit an objective,
+    start cleanly, finish their thought and are delivered at a confident pace
+    rank highest."""
+    from . import edit
     ws = c["words"]
     n = len(ws) or 1
-    fillers = sum(1 for w in ws if w.get("filler"))
+    fillers = sum(1 for w in ws if w.get("filler") in ("hard", "soft", "repeat", "restart"))
     fluency = 1 - min(1.0, fillers / n * 4)
     conf = sum(w.get("p", 0.9) for w in ws) / n
     dur = sum(b - a for a, b in c["pieces"])
@@ -190,7 +202,9 @@ def score_clip(c: dict) -> float:
     else:
         length = max(0.2, 1 - (dur - 40) / 80)
     bonus = min(0.3, 0.15 * len(c.get("objectives") or []))
-    return round(0.35 * fluency + 0.2 * conf + 0.45 * length + bonus, 3)
+    whole = edit.completeness(ws)
+    delivery = edit.pace(ws, dur)
+    return round(0.3 * fluency + 0.15 * conf + 0.35 * length + 0.12 * whole + 0.08 * delivery + bonus, 3)
 
 
 def select_best(clips: list[dict], target_s: float | None, by_question: bool) -> None:
@@ -200,6 +214,9 @@ def select_best(clips: list[dict], target_s: float | None, by_question: bool) ->
     cands = [c for c in clips if c["kind"] != "question" and c["pieces"]]
     for c in cands:
         c["score"] = score_clip(c)
+    from . import edit
+    edit.dedupe_retakes(cands)
+    cands = [c for c in cands if not c.get("retake_of")]
     for c in clips:
         c["enabled"] = False
     if not cands:
@@ -250,6 +267,8 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
     questions = normalize_questions(brief.get("survey_questions"))
     objectives = normalize_objectives(brief.get("objectives"))
     media = [m for m in project.read_json(project.media_index_path, []) or []]
+    media_all = {m["id"]: m for m in media}
+    from . import edit
     project.set_stage("parse", "running")
     clips = []
     for m in media:
@@ -280,6 +299,7 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
                 expanded += [(kind, None, a, b) for a, b in chunk_span(words, i0, i1)]
             else:
                 expanded.append((kind, qid, i0, i1))
+        energy = edit.energy_for(project, m, media_all) if cfg.get("clean_cuts", True) else None
         last_q = None
         for kind, qid, i0, i1 in expanded:
             if kind == "question":
@@ -289,6 +309,8 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
             ws = words[i0:i1]
             if not ws:
                 continue
+            if kind != "question" and cfg.get("remove_fillers", True):
+                edit.mark_edit_words(ws)
             s0 = ws[0]["s"]
             s1 = ws[-1]["e"]
             text = " ".join(w["w"] for w in ws)
@@ -302,7 +324,7 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
                 "start": s0, "end": s1,
                 "text": text,
                 "words": ws,
-                "pieces": build_pieces(ws, s0 - 0.3, s1 + 0.3, cfg["min_silence_s"], cfg["pad_s"]),
+                "pieces": clean_pieces(ws, s0 - 0.3, s1 + 0.3, cfg, energy),
             }
             clips.append(clip)
     target = brief.get("target_length_s")
