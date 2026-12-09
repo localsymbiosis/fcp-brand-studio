@@ -10,39 +10,101 @@ from .project import Project
 FILLER_PROMPT = "Umm, so, uh, let me think, like, hmm. Okay, well, uh, here's what I, um, think."
 
 
-def _faster_whisper(wav: Path, model: str, language: str | None, progress=None) -> dict:
+# Whisper invents words over music and silence. Only decode where a voice
+# activity detector hears speech, then drop segments it still isn't sure of.
+def speech_regions(wav: Path, pad: float = 0.25, merge_gap: float = 0.6,
+                   max_chunk: float = 28.0) -> list[tuple[float, float]] | None:
+    """Speech regions in seconds (silero VAD bundled with faster-whisper; no
+    download). None when the detector isn't available."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+    except ImportError:
+        return None
+    from .ingest import load_wav
+    audio = load_wav(wav)
+    dur = len(audio) / 16000
+    opts = VadOptions(threshold=0.5, min_speech_duration_ms=250, min_silence_duration_ms=400,
+                      speech_pad_ms=0)
+    ts = get_speech_timestamps(audio, opts)
+    regions: list[list[float]] = []
+    for t in ts:
+        s, e = max(0.0, t["start"] / 16000 - pad), min(dur, t["end"] / 16000 + pad)
+        if regions and s - regions[-1][1] < merge_gap and e - regions[-1][0] <= max_chunk:
+            regions[-1][1] = e
+        else:
+            regions.append([s, e])
+    return [(round(a, 3), round(b, 3)) for a, b in regions]
+
+
+def _prompt(vocab: str = "") -> str:
+    """Keep disfluencies, and teach Whisper the project's own words (title,
+    questions, brand) so it spells them right. Whisper reads ~200 tokens."""
+    words = " ".join(vocab.split())[:600]
+    return (FILLER_PROMPT + (" " + words if words else "")).strip()
+
+
+def keep_segment(seg: dict) -> bool:
+    if seg.get("no_speech_prob", 0) > 0.6 and seg.get("avg_logprob", 0) < -0.8:
+        return False
+    if seg.get("compression_ratio", 0) > 2.6:  # looping text, a classic hallucination
+        return False
+    if seg.get("avg_logprob", 0) < -1.4:
+        return False
+    return True
+
+
+def _collect(segs, words_of) -> tuple[list, list]:
+    words, segments = [], []
+    for s in segs:
+        if not keep_segment(s):
+            continue
+        segments.append({"s": round(s["start"], 3), "e": round(s["end"], 3), "text": s["text"].strip()})
+        for w in words_of(s):
+            if w["e"] - w["s"] > 3.0 and w["p"] < 0.3:  # stretched over music: not a real word
+                continue
+            words.append(w)
+    return words, segments
+
+
+def _faster_whisper(wav: Path, model: str, language: str | None, progress=None,
+                    regions=None, vocab: str = "") -> dict:
     from faster_whisper import WhisperModel
 
     import os
     threads = 2 if os.environ.get("STUDIO_QUIET", "1") == "1" else 0
     wm = WhisperModel(model, device="auto", compute_type="int8", cpu_threads=threads)
+    clip = [x for r in regions for x in r] if regions else "0"
     segs, info = wm.transcribe(str(wav), language=language, word_timestamps=True,
-                               initial_prompt=FILLER_PROMPT, vad_filter=False,
-                               condition_on_previous_text=False)
-    words, segments = [], []
+                               initial_prompt=_prompt(vocab), vad_filter=False,
+                               condition_on_previous_text=False, clip_timestamps=clip,
+                               hallucination_silence_threshold=2.0)
+    raw = []
     for s in segs:
         if progress and info.duration:
             progress(min(1.0, s.end / info.duration))
-        segments.append({"s": round(s.start, 3), "e": round(s.end, 3), "text": s.text.strip()})
-        for w in s.words or []:
-            words.append({"w": w.word.strip(), "s": round(w.start, 3), "e": round(w.end, 3),
-                          "p": round(w.probability, 3)})
+        raw.append({"start": s.start, "end": s.end, "text": s.text, "avg_logprob": s.avg_logprob,
+                    "no_speech_prob": s.no_speech_prob, "compression_ratio": s.compression_ratio,
+                    "words": [{"w": w.word.strip(), "s": round(w.start, 3), "e": round(w.end, 3),
+                               "p": round(w.probability, 3)} for w in (s.words or [])]})
+    words, segments = _collect(raw, lambda s: s["words"])
     return {"language": info.language, "words": words, "segments": segments}
 
 
-def _mlx_whisper(wav: Path, model: str, language: str | None, progress=None) -> dict:
+def _mlx_whisper(wav: Path, model: str, language: str | None, progress=None,
+                 regions=None, vocab: str = "") -> dict:
     import mlx_whisper  # type: ignore
 
     repo = model if "/" in model else MLX_REPOS.get(model, f"mlx-community/whisper-{model}-mlx")
+    clip = [x for r in regions for x in r] if regions else "0"
     out = mlx_whisper.transcribe(str(wav), path_or_hf_repo=repo, word_timestamps=True,
-                                 language=language, initial_prompt=FILLER_PROMPT,
-                                 condition_on_previous_text=False)
-    words, segments = [], []
-    for s in out["segments"]:
-        segments.append({"s": round(s["start"], 3), "e": round(s["end"], 3), "text": s["text"].strip()})
-        for w in s.get("words", []):
-            words.append({"w": w["word"].strip(), "s": round(w["start"], 3), "e": round(w["end"], 3),
-                          "p": round(w.get("probability", 1.0), 3)})
+                                 language=language, initial_prompt=_prompt(vocab),
+                                 condition_on_previous_text=False, clip_timestamps=clip,
+                                 hallucination_silence_threshold=2.0)
+
+    def words_of(s):
+        return [{"w": w["word"].strip(), "s": round(w["start"], 3), "e": round(w["end"], 3),
+                 "p": round(w.get("probability", 1.0), 3)} for w in s.get("words", [])]
+    words, segments = _collect(out["segments"], words_of)
     return {"language": out.get("language"), "words": words, "segments": segments}
 
 
@@ -59,7 +121,7 @@ def best_backend(quiet: bool = True) -> tuple[str, str]:
     if platform.system() == "Darwin" and platform.machine() == "arm64":
         try:
             import mlx_whisper  # noqa: F401
-            return "mlx", "small" if quiet else "turbo"
+            return "mlx", "turbo"  # small made too many mistakes; turbo runs on the GPU
         except ImportError:
             pass
     return "faster-whisper", "base" if quiet else "small"
@@ -73,6 +135,10 @@ def transcribe(project: Project, model: str = "small", backend: str = "faster-wh
     `engine(wav_path) -> {"words": [...], "segments": [...]}` overrides the
     backend (used by tests)."""
     media = project.read_json(project.media_index_path, []) or []
+    b = project.brief
+    language = language or b.get("language") or "en"
+    qs = [q if isinstance(q, str) else q.get("text", "") for q in b.get("survey_questions") or []]
+    vocab = " ".join([b.get("title") or "", b.get("vocabulary") or "", *qs])
     by_id = {m["id"]: m for m in media}
     todo = [m for m in media if m["role"] == "raw" and m.get("wav")
             and not (m["kind"] == "audio" and m.get("synced_to"))]
@@ -83,7 +149,10 @@ def transcribe(project: Project, model: str = "small", backend: str = "faster-wh
         if engine:
             return engine(wav)
         cb = (lambda f: progress((done_s + f * (m.get("duration") or 1)) / total)) if progress else None
-        return BACKENDS[backend](wav, model, language, cb)
+        regions = speech_regions(wav)
+        if regions == []:
+            return {"language": language, "words": [], "segments": [], "no_speech": True}
+        return BACKENDS[backend](wav, model, language, cb, regions=regions, vocab=vocab)
     project.set_stage("transcribe", "running")
     results = {}
     for m in media:

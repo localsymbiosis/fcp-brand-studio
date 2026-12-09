@@ -36,6 +36,13 @@ echo "   using $PY"
 "$SUPPORT/venv/bin/python" -c "import sys; sys.path.insert(0, '$SUPPORT/app'); from studio.tools import ensure_ffmpeg; print('   ffmpeg:', ensure_ffmpeg())"
 
 echo "→ Building $APP"
+echo "→ Building the helper (Apple sound recognition, subject tracking, voice isolation)"
+mkdir -p "$SUPPORT/bin"
+if command -v swiftc >/dev/null 2>&1 && swiftc -O -o "$SUPPORT/bin/obcine-helper.new" "$SRC/mac/helper/main.swift" 2>"$SUPPORT/helper-build.log"; then
+  mv -f "$SUPPORT/bin/obcine-helper.new" "$SUPPORT/bin/obcine-helper"
+else
+  echo "  (helper not built; see $SUPPORT/helper-build.log. The app still works without it.)"
+fi
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
