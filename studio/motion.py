@@ -27,6 +27,7 @@ PRESETS = {
     "underline": "Underline",
     "kinetic": "Kinetic slam",
     "highlight": "Marker highlight",
+    "beat": "On the beat",
 }
 POSITIONS = ["upper-left", "upper-right", "center", "lower-left", "lower-center", "lower-right"]
 SIZES = {"s": 3.4, "m": 4.8, "l": 6.8, "xl": 9.5}  # % of the frame's short side
@@ -36,7 +37,8 @@ GLYPHS = "01#%&@$<>/=+*ABCDEFGHKXZ"
 IN_S, OUT_S = 0.7, 0.35
 
 DEFAULT_TEXT = {"text": "Title", "sub": "", "at": 0.0, "dur": 4.0, "preset": "slide", "pos": "lower-left",
-                "size": "m", "font": "heading", "color": "text", "upper": True, "backdrop": False}
+                "size": "m", "font": "heading", "color": "text", "upper": True, "backdrop": False,
+                "beats": []}
 
 
 def texts_path(project: Project):
@@ -60,15 +62,42 @@ def clean(item: dict) -> dict:
         t["font"] = "heading"
     t["color"] = "accent" if t["color"] == "accent" else "text"
     t["upper"], t["backdrop"] = bool(t["upper"]), bool(t["backdrop"])
+    try:
+        t["beats"] = [round(float(x), 3) for x in t.get("beats") or [] if 0 <= float(x) < t["dur"]][:40]
+    except (TypeError, ValueError):
+        t["beats"] = []
     return t
+
+
+def word_times(t: dict) -> list[float]:
+    """When each word of an "On the beat" title lands, in seconds from its start."""
+    n = len(t["text"].split())
+    bt = list(t.get("beats") or [])
+    while len(bt) < n:
+        bt.append((bt[-1] if bt else -0.25) + 0.25)
+    return bt[:n]
+
+
+def fit_to_beats(t: dict, grid: list[float]) -> dict:
+    """Start an "On the beat" title on the nearest beat and land a word on each beat after."""
+    if t.get("preset") != "beat" or len(grid) < 2:
+        return t
+    at = min(grid, key=lambda g: abs(g - t["at"]))
+    n = len(t["text"].split())
+    period = (grid[-1] - grid[0]) / max(1, len(grid) - 1)
+    step = 2 if period < 0.36 else 1  # fast songs: a word every other beat
+    later = [g for g in grid if g >= at - 1e-3][: n * step: step]
+    t = dict(t, at=round(at, 3), beats=[round(g - at, 3) for g in later])
+    t["dur"] = round(max(t["dur"], (t["beats"][-1] if t["beats"] else 0) + 1.2), 3)
+    return clean(t)
 
 
 def load_texts(project: Project) -> list[dict]:
     return [clean(x) for x in project.read_json(texts_path(project), []) or []]
 
 
-def save_texts(project: Project, items: list[dict]) -> list[dict]:
-    out = sorted((clean(x) for x in items or []), key=lambda x: x["at"])
+def save_texts(project: Project, items: list[dict], grid: list[float] | None = None) -> list[dict]:
+    out = sorted((fit_to_beats(clean(x), grid or []) for x in items or []), key=lambda x: x["at"])
     project.write_json(texts_path(project), out)
     return out
 
@@ -228,6 +257,16 @@ def ass_events(texts: list[dict], kit: dict, W: int, H: int) -> list[str]:
                 parts.append(f"{{\\alpha&HFF&\\fscx40\\fscy40{colr}\\t({t0},{t0 + 1},\\alpha&H00&)"
                              f"\\t({t0},{t0 + 150},\\fscx118\\fscy118)\\t({t0 + 150},{t0 + 260},\\fscx100\\fscy100)}}"
                              f"{_e(word)} ")
+            add(4, a, b, f"{{{base}{pos}\\fad(0,{out})}}{''.join(parts).rstrip()}")
+        elif p == "beat":
+            # a word lands on each beat: it slams in, in the accent colour, then settles
+            parts, words = [], text.split()
+            wt = word_times(t)
+            for i, word in enumerate(words):
+                t0 = int(wt[i] * 1000)
+                t1 = int(wt[i + 1] * 1000) if i + 1 < len(words) else t0 + 400
+                parts.append(f"{{\\alpha&HFF&\\fscx150\\fscy150\\1c{acc}\\t({t0},{t0 + 1},\\alpha&H00&)"
+                             f"\\t({t0},{t0 + 140},\\fscx100\\fscy100)\\t({t1},{t1 + 120},\\1c{fg})}}{_e(word)} ")
             add(4, a, b, f"{{{base}{pos}\\fad(0,{out})}}{''.join(parts).rstrip()}")
         elif p == "highlight":
             # a marker stroke sweeps across behind the lower half of the words

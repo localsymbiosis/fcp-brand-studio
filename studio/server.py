@@ -409,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
             from . import beatcut
 
             def beat():
-                snd = music.save_sound(p, {"shot_beats": int(data.get("shot_beats") or 4), "default_audio": "mute"})
+                snd = music.save_sound(p, {"shot_beats": int(data.get("shot_beats") or 0), "default_audio": "mute"})
                 rc = beatcut.build(p, snd, snd["shot_beats"], log=lambda *_: None)
                 return {"roughcut": rc, "stats": summarize(rc)}
             return self._json({"job": run_job(self.jobs, "beatcut", beat)})
@@ -506,7 +506,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "stats": summarize(data)})
             if path == "/api/texts":
                 from . import motion
-                return self._json({"texts": motion.save_texts(p, data.get("texts") or [])})
+                from . import beatcut
+                snd = music.load_sound(p)
+                grid = beatcut.timeline_grid(snd, 3600) if snd.get("track") and snd.get("beats") else []
+                return self._json({"texts": motion.save_texts(p, data.get("texts") or [], grid)})
             if path == "/api/approve":
                 rc = p.read_json(p.roughcut_path)
                 rc["approved"] = True

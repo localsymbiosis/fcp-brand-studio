@@ -263,9 +263,13 @@ STYLES = {
 }
 # name -> ffmpeg xfade transition
 TRANSITIONS = {"cut": None, "dissolve": "fade", "dip": "fadeblack", "flash": "fadewhite",
-               "whip": "smoothleft", "zoom": "zoomin", "blur": "hblur", "slide": "slideleft"}
+               "whip": "smoothleft", "zoom": "zoomin", "blur": "hblur", "slide": "slideleft",
+               "iris": "circleopen", "pixel": "pixelize", "wind": "hlwind", "squeeze": "squeezeh",
+               "luma": "fadegrays", "push": "coverleft", "radial": "radial"}
 TRANSITION_LABELS = {"auto": "Auto", "cut": "Hard cut", "dissolve": "Dissolve", "dip": "Dip to black",
-                     "flash": "Flash", "whip": "Whip", "zoom": "Zoom", "blur": "Blur", "slide": "Slide"}
+                     "flash": "Flash", "whip": "Whip", "zoom": "Zoom", "blur": "Blur", "slide": "Slide",
+                     "iris": "Iris", "pixel": "Pixelate", "wind": "Wind", "squeeze": "Squeeze",
+                     "luma": "Mono fade", "push": "Push", "radial": "Clock wipe"}
 MOTION_LABELS = {"auto": "Auto", "off": "Off", "subtle": "Subtle", "dynamic": "Dynamic"}
 CALM_WORDS = ("calm", "documentary", "slow", "gentle", "warm", "reflective", "quiet", "soft", "intimate",
               "cinematic", "elegant", "minimal", "thoughtful", "relaxed", "peaceful")
@@ -307,7 +311,7 @@ def resolve(sound: dict | None, brief: dict | None = None) -> dict:
     if tr == "dip" and sound.get("transition_s") in (None, ""):
         dur = 0.3
     return {"style": style, "transition": tr, "xfade": TRANSITIONS[tr], "dur": max(0.1, min(2.0, dur)),
-            "motion": motion, "punch": punch, "push": push}
+            "motion": motion, "punch": punch, "push": push, "beat_fx": sound.get("beat_fx", True) is not False}
 
 
 def plan(edl: list[dict], clips: dict, look: dict) -> list[dict]:
@@ -336,9 +340,15 @@ def plan(edl: list[dict], clips: dict, look: dict) -> list[dict]:
                 kind = "continuous"  # no visible cut: same frame continues
             elif kind == "clip" and not c.get("question_id") and abs(p["in"] - q["out"]) > 20:
                 kind = "section"  # a big jump through the take: the story moves on
+        fx = c.get("fx") or {}
         if c.get("kind") in ("beat", "highlight"):
-            kind = "beat"  # beat edit: straight cuts on the music, every shot framed full
+            kind = "beat"  # beat edit: cuts on the music, every shot framed full
         trans, tdur = None, 0.0
+        if kind == "beat" and fx.get("trans") in TRANSITIONS and TRANSITIONS[fx["trans"]] and look["xfade"] and i:
+            prev_len = edl[i - 1]["out"] - edl[i - 1]["in"]
+            tdur = round(min(look["dur"], dur * 0.45, max(0.1, prev_len * 0.6)), 3)
+            trans = TRANSITIONS[fx["trans"]] if tdur >= 0.1 else None
+            tdur = tdur if trans else 0.0
         if kind in ("section", "camera") and look["xfade"]:
             prev_len = edl[i - 1]["out"] - edl[i - 1]["in"]
             tdur = round(min(look["dur"], dur * 0.45, max(0.1, prev_len * 0.6)), 3)
@@ -351,20 +361,63 @@ def plan(edl: list[dict], clips: dict, look: dict) -> list[dict]:
         elif kind in ("jump", "clip") and look["punch"] > 1.001:
             zoom = look["punch"] if zoom == 1.0 else 1.0  # punch in / back out on each jump cut
         push = look["push"] if dur >= 2.0 else 0.0
-        out.append({"zoom": round(zoom, 3), "push": push, "cx": 0.5, "cy": 0.42, "trans": trans,
-                    "tdur": tdur, "kind": kind})
+        item = {"zoom": round(zoom, 3), "push": push, "cx": 0.5, "cy": 0.42, "trans": trans,
+                "tdur": tdur, "kind": kind}
+        if kind == "beat" and look.get("beat_fx", True):
+            # only the first piece of a clip gets the cut effect; pulses are clip-relative
+            first = not i or edl[i - 1]["clip"] != p["clip"]
+            if first and fx.get("cut") in CUT_FX and not trans:
+                item["cut"] = fx["cut"]
+            off = p["in"] - (c.get("start") or p["in"])
+            item["pulses"] = [round(x - off, 3) for x in fx.get("pulses") or [] if 0.05 < x - off < dur - 0.05]
+            item["drift"] = int(fx.get("drift") or 0)
+            if look["push"] <= 0.001:
+                item["drift"] = 0
+            if item["drift"]:
+                item["push"] = max(push, 0.05)
+        out.append(item)
     return out
 
 
-def zoom_filters(z: float, push: float, dur: float, W: int, H: int) -> tuple[list[str], list[str]]:
+CUT_FX = {"flash": "Flash on the beat", "punch": "Punch-in", "dip": "Fade up from black"}
+PULSE_AMP = 0.045   # zoom bump on a downbeat
+PULSE_DECAY = 0.14  # seconds
+
+
+def zoom_expr(push: float, dur: float, pulses=(), cut: str | None = None, drift: int = 1) -> str:
+    """Zoom factor over time t (seconds into the piece): slow push in (or pull
+    out when drift < 0), a decaying bump on each pulse, a punch on the cut."""
+    terms = ["1"]
+    if push > 0.001 and dur > 0.5:
+        k = f"min(t/{dur:.3f},1)" if drift >= 0 else f"(1-min(t/{dur:.3f},1))"
+        terms.append(f"{push:.4f}*{k}")
+    for tb in list(pulses)[:6]:
+        terms.append(f"{PULSE_AMP:.3f}*exp(-(t-{tb:.3f})/{PULSE_DECAY})*gte(t,{tb:.3f})")
+    if cut == "punch":
+        terms.append(f"0.16*exp(-t/0.11)")
+    return "+".join(terms)
+
+
+def zoom_filters(z: float, push: float, dur: float, W: int, H: int, pulses=(), cut: str | None = None,
+                 drift: int = 1) -> tuple[list[str], list[str]]:
     """(filters before scaling to W x H, filters after) for a static punch-in
-    of `z` and a slow push-in of `push` over `dur` seconds."""
+    of `z`, a slow push of `push` over `dur` seconds, beat pulses and a cut effect."""
     pre, post = [], []
     if z > 1.001:
         pre.append(f"crop=w='2*trunc(iw/{z:.4f}/2)':h='2*trunc(ih/{z:.4f}/2)':x='(iw-ow)/2':y='(ih-oh)*0.42'")
-    if push > 0.001 and dur > 0.5:
-        post.append(f"scale=w='2*trunc({W}*(1+{push:.4f}*min(t/{dur:.3f},1))/2)':h=-2:eval=frame:flags=bicubic")
-        post.append(f"crop={W}:{H}:x='(iw-ow)/2':y='(ih-oh)*0.42'")
+    moving = (push > 0.001 and dur > 0.5) or pulses or cut == "punch"
+    if moving:
+        e = zoom_expr(push, dur, pulses, cut, drift)
+        post.append(f"scale=w='2*trunc({W}*({e})/2)':h=-2:eval=frame:flags=bicubic")
+        if cut == "punch":  # a short shake that settles with the punch
+            post.append(f"crop={W}:{H}:x='(iw-ow)/2+iw*0.010*sin(t*55)*exp(-t/0.1)':"
+                        f"y='(ih-oh)*0.42+ih*0.008*cos(t*47)*exp(-t/0.1)'")
+        else:
+            post.append(f"crop={W}:{H}:x='(iw-ow)/2':y='(ih-oh)*0.42'")
+    if cut == "flash":
+        post.append("fade=t=in:st=0:d=0.24:color=white")
+    elif cut == "dip":
+        post.append("fade=t=in:st=0:d=0.4:color=black")
     return pre, post
 
 
@@ -453,4 +506,10 @@ FINISHES = {  # key: (label, ffmpeg chain on the joined picture)
     "film": ("Film", "noise=c0s=7:c0f=t+u,vignette=angle=PI/5"),
     "vignette": ("Vignette", "vignette=angle=PI/4.5"),
     "glow": ("Soft glow", "split[g0][g1];[g1]gblur=sigma=14[g2];[g0][g2]blend=all_mode=screen:all_opacity=0.22"),
+    "halation": ("Halation", "split[h0][h1];[h1]curves=all='0/0 0.72/0 1/1',gblur=sigma=16,"
+                             "colorchannelmixer=rr=1:gg=0.38:bb=0.22[h2];[h0][h2]blend=all_mode=screen:all_opacity=0.55"),
+    "cinema": ("Cinema 2.39", "noise=c0s=6:c0f=t+u,vignette=angle=PI/5,"
+                              "drawbox=x=0:y=0:w=iw:h='if(gt(iw,ih),ih*0.128,0)':color=black:t=fill,"
+                              "drawbox=x=0:y='ih-if(gt(iw,ih),ih*0.128,0)':w=iw:h='if(gt(iw,ih),ih*0.128,0)':color=black:t=fill"),
+    "lens": ("Lens", "rgbashift=rh=-2:bh=2,vignette=angle=PI/4.2"),
 }
