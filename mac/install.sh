@@ -89,5 +89,4 @@ if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "obCINE.
   defaults write com.apple.dock persistent-apps -array-add "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$APP</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>"
   killall Dock 2>/dev/null || true
 fi
-mkdir -p "$HOME/Movies/obCINE Projects"
 echo "✓ Installed at $APP (and in the Dock)."

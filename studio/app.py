@@ -106,13 +106,33 @@ class Cancelled(Exception):
 class Library:
     def __init__(self, root: Path = DEFAULT_LIBRARY):
         self.root = Path(root).expanduser()
-        if self.root == DEFAULT_LIBRARY and not self.root.exists() and OLD_LIBRARY.is_dir():
-            OLD_LIBRARY.rename(self.root)  # projects made before the obCINE rename
+        if self.root == DEFAULT_LIBRARY and OLD_LIBRARY.is_dir():
+            self._migrate_old_library()
         self.root.mkdir(parents=True, exist_ok=True)
         self.kits = Kits(self.root)
         self.threads: dict[str, threading.Thread] = {}
         self.busy = threading.Lock()  # one project processes at a time
         self.cancel: set[str] = set()
+
+    def _migrate_old_library(self):
+        """Projects made before the obCINE rename live in "Brand Studio Projects".
+        Move them over, merging into the new folder if it already exists."""
+        try:
+            if not self.root.exists():
+                OLD_LIBRARY.rename(self.root)
+                return
+            for item in OLD_LIBRARY.iterdir():
+                dest = self.root / item.name
+                if not dest.exists():
+                    item.rename(dest)
+                elif item.is_dir() and dest.is_dir() and item.name == ".brand-kits":
+                    for kit in item.iterdir():
+                        if not (dest / kit.name).exists():
+                            kit.rename(dest / kit.name)
+            if not any(p for p in OLD_LIBRARY.rglob("*") if p.is_file()):
+                shutil.rmtree(OLD_LIBRARY, ignore_errors=True)
+        except OSError:
+            pass
 
     def project(self, slug: str) -> Project:
         path = (self.root / slug).resolve()
