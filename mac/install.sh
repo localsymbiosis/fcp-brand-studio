@@ -4,8 +4,8 @@
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 SUPPORT="$HOME/Library/Application Support/Brand Studio"
-APP="$HOME/Applications/Brand Studio.app"
-mkdir -p "$SUPPORT" "$HOME/Applications" "$HOME/Library/Logs"
+if [ -w /Applications ]; then APP="/Applications/Brand Studio.app"; else APP="$HOME/Applications/Brand Studio.app"; mkdir -p "$HOME/Applications"; fi
+mkdir -p "$SUPPORT" "$HOME/Library/Logs"
 
 echo "→ Copying app files"
 rm -rf "$SUPPORT/app.new"; mkdir -p "$SUPPORT/app.new"
@@ -69,5 +69,10 @@ if [ -f "$SRC/mac/icon.png" ] && command -v iconutil >/dev/null; then
   iconutil -c icns "$T" -o "$APP/Contents/Resources/icon.icns"
 fi
 touch "$APP"
+mdimport "$APP" 2>/dev/null || true
+if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "Brand%20Studio.app"; then
+  defaults write com.apple.dock persistent-apps -array-add "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$APP</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>"
+  killall Dock 2>/dev/null || true
+fi
 mkdir -p "$HOME/Movies/Brand Studio Projects"
-echo "✓ Installed. Open \"Brand Studio\" from Spotlight, Launchpad or ~/Applications."
+echo "✓ Installed at $APP (and in the Dock)."

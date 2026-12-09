@@ -2,7 +2,7 @@
 
 ## Using the app (no Terminal)
 
-Open **Brand Studio** from Spotlight or `~/Applications`. Click **New project**, answer
+Open **Brand Studio** from the Dock, Spotlight or Applications. Click **New project**, answer
 the questions (name, feel, survey questions, goals), pick the footage folder, and
 click **Create and start**. When the card says *Ready for review*, click **Review
 rough cut**. Projects live in `~/Movies/Brand Studio Projects`. Footage is linked,
