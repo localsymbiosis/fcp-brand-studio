@@ -22,7 +22,20 @@
   .empty { text-align:center; padding:70px 20px; border:1px dashed var(--line2); border-radius:var(--r); color:var(--dim); }
   .empty h2 { color:var(--text); margin-bottom:8px; font-size:24px; }
   .card.kitcard { display:flex; flex-direction:row; align-items:center; gap:14px; text-decoration:none; }
-  .card .row .ghost.sm { padding:6px 8px; font-size:12.5px; }
+  .pcard { gap:14px; }
+  .pcard h3 { overflow-wrap:anywhere; line-height:1.3; }
+  .pcard .acts { display:flex; flex-wrap:wrap; gap:8px; }
+  .pcard .acts > * { min-height:38px; justify-content:center; }
+  .pcard .tools { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-top:auto; padding-top:10px; border-top:1px solid var(--line); }
+  .pcard .tools .spacer { flex:1; }
+  .pcard .tools .danger:not(:hover):not([data-armed]) { color:var(--dim); }
+  .ghost.sm { padding:5px 10px; font-size:12.5px; min-height:30px; }
+  @media (max-width: 720px) {
+    main { padding:28px 18px 80px; }
+    .hero { flex-wrap:wrap; align-items:flex-start; } .hero h1 { font-size:28px; }
+    .grid { grid-template-columns:1fr; }
+  }
+  @media (max-width: 1560px) { footer.tag { display:none; } }
   .kitcard .sw { display:flex; } .kitcard .sw i { width:16px; height:28px; display:block; }
   .kitcard .sw i:first-child { border-radius:6px 0 0 6px; } .kitcard .sw i:last-child { border-radius:0 6px 6px 0; }
   .kitcard img { height:30px; max-width:80px; object-fit:contain; }
@@ -122,14 +135,16 @@ function card(p) {
     status = `<div class="row">${p.approved ? '<span class="chip ok">Approved</span>' : '<span class="chip lav">Ready for review</span>'}
       <span class="sub">${p.stats.enabled} clips · ${fmtMin(p.stats.cut_s)}</span></div>`;
     actions = `<a class="btn primary" href="${href}">${p.approved ? 'Open edit' : 'Review rough cut'}</a>${p.approved ? `<a class="btn" href="${href}export">Export</a>` : ''}
-      <button class="ghost sm" onclick="redo('${esc(p.slug)}', this)" title="Transcribe again with the improved speech detection, then rebuild the rough cut (your edits to this cut are replaced)">Redo</button>`;
+      `;
   } else {
     status = `<div class="sub">Not processed yet</div>`;
     actions = `<button class="primary" onclick="rerun('${esc(p.slug)}')">Start</button>`;
   }
-  return `<div class="card"><h3>${esc(p.title)}</h3>${status}
-    <div class="row" style="flex-wrap:nowrap">${actions}<span style="flex:1"></span><button class="ghost sm" onclick="reveal('${esc(p.slug)}')" title="Show the project folder in Finder">Finder</button>
-    <button class="ghost sm" onclick="del('${esc(p.slug)}', this)" title="Delete this project (your original clips are kept)">Delete</button></div></div>`;
+  const redoBtn = p.stats && j.status !== 'running' ? `<button class="ghost sm" onclick="redo('${esc(p.slug)}', this)" title="Transcribe again with the improved speech detection, then rebuild the rough cut (your edits to this cut are replaced)">Redo</button>` : '';
+  return `<div class="card pcard"><h3>${esc(p.title)}</h3>${status}
+    <div class="acts">${actions}</div>
+    <div class="tools">${redoBtn}<button class="ghost sm" onclick="reveal('${esc(p.slug)}')" title="Show the project folder in Finder">Show in Finder</button>
+    <span class="spacer"></span><button class="ghost sm danger" onclick="del('${esc(p.slug)}', this)" title="Delete this project (your original clips are kept)">Delete</button></div></div>`;
 }
 const fmtMin = s => s < 60 ? Math.round(s) + ' sec' : (s / 60).toFixed(1) + ' min';
 async function redo(slug, btn) {

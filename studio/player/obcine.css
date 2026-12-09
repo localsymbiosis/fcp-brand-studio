@@ -9,7 +9,8 @@
   --shadow: 0 20px 60px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.04);
 }
 * { box-sizing: border-box; }
-html, body { height: 100%; }
+html { height: 100%; background: #0b0b0d; }
+body { min-height: 100%; background-attachment: fixed !important; }
 body {
   margin: 0; color: var(--text); font: 14px/1.5 -apple-system, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
   background:
@@ -51,7 +52,7 @@ button:disabled { opacity: .45; cursor: default; }
 .ghost { background: transparent; border-color: transparent; color: var(--dim); }
 .ghost:hover { color: var(--text); background: rgba(255,255,255,.05); }
 .danger { color: var(--bad); }
-input[type=text], input[type=number], textarea, select {
+input[type=text], input[type=number], input[type=password], input[type=search], input[type=url], input:not([type]), textarea, select {
   width: 100%; background: rgba(0,0,0,.28); border: 1px solid var(--line2); color: var(--text); border-radius: var(--r-sm);
   padding: 9px 11px; font: inherit; }
 textarea { resize: vertical; min-height: 90px; }
@@ -88,5 +89,15 @@ label.f { display: block; font-size: 12.5px; color: var(--dim); margin: 16px 0 6
 .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--violet), var(--lav-hi)); transition: width .6s; }
 .toast { position: fixed; right: 20px; bottom: 24px; background: #23222a; border: 1px solid var(--line2); padding: 10px 14px; border-radius: 10px;
   display: none; z-index: 50; box-shadow: var(--shadow); }
+button:focus-visible, .btn:focus-visible, .seg > *:focus-visible { outline: 2px solid var(--lav); outline-offset: 2px; }
+.row, .trow, .seg { min-width: 0; }
+@media (max-width: 860px) {
+  .topbar { gap: 10px; padding: 0 14px; }
+  .brand img.word { display: none; }
+  .steps { gap: 6px; } .steps .rule { width: 14px; }
+}
+@media (max-width: 560px) {
+  .steps a, .steps span.step { font-size: 0; gap: 0; } .steps .n { font-size: 11px; }
+}
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.1); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }

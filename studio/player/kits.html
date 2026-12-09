@@ -39,7 +39,23 @@
   .endcard img { height: 26%; max-width: 50%; object-fit: contain; }
   .note { font-size: 12.5px; color: var(--dim); margin-top: 8px; }
   .empty { padding: 60px 30px; color: var(--dim); text-align: center; }
-  .savebar { margin-top: 34px; padding: 12px 0; display: flex; gap: 10px; align-items: center; }
+  .savebar { margin-top: 34px; padding: 12px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .colors { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
+  @media (max-width: 1180px) {
+    body { overflow: auto; }
+    .layout { grid-template-columns: 210px minmax(0, 1fr); height: auto; min-height: calc(100vh - 60px); }
+    .form, .preview, aside { overflow: visible; }
+    .preview { grid-column: 2; border-left: 0; border-top: 1px solid var(--line); padding: 22px 32px 60px; }
+  }
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); display: flex; gap: 6px; overflow-x: auto; padding: 10px; }
+    aside .item { white-space: nowrap; }
+    aside #list { display: flex; gap: 6px; } aside .eyebrow { display: none; }
+    .preview { grid-column: 1; padding: 20px 18px 50px; }
+    .form { padding: 22px 18px 60px; }
+    .two { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>
 </head>
 <body>
