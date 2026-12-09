@@ -22,8 +22,10 @@ from . import transcribe as tr_mod
 from .parse import summarize
 from .project import AUDIO_EXT, VIDEO_EXT, Project
 from .server import PLAYER_DIR, Handler
+from .styles import GRADES, Kits, installed_fonts
 
-DEFAULT_LIBRARY = Path.home() / "Movies" / "Brand Studio Projects"
+DEFAULT_LIBRARY = Path.home() / "Movies" / "obCINE Projects"
+OLD_LIBRARY = Path.home() / "Movies" / "Brand Studio Projects"
 MEDIA_EXT = VIDEO_EXT | AUDIO_EXT
 WEIGHTS = {"ingest": (0.0, 0.3), "transcribe": (0.3, 0.92), "parse": (0.92, 1.0)}
 STAGE_LABEL = {"ingest": "Organizing footage and syncing audio",
@@ -104,7 +106,10 @@ class Cancelled(Exception):
 class Library:
     def __init__(self, root: Path = DEFAULT_LIBRARY):
         self.root = Path(root).expanduser()
+        if self.root == DEFAULT_LIBRARY and not self.root.exists() and OLD_LIBRARY.is_dir():
+            OLD_LIBRARY.rename(self.root)  # projects made before the obCINE rename
         self.root.mkdir(parents=True, exist_ok=True)
+        self.kits = Kits(self.root)
         self.threads: dict[str, threading.Thread] = {}
         self.busy = threading.Lock()  # one project processes at a time
         self.cancel: set[str] = set()
@@ -118,7 +123,7 @@ class Library:
     def list(self) -> list[dict]:
         out = []
         for d in sorted(self.root.iterdir(), key=lambda d: -d.stat().st_mtime):
-            if not (d / "raw").is_dir():
+            if d.name.startswith(".") or not (d / "raw").is_dir():
                 continue
             p = Project(d)
             rc = p.read_json(p.roughcut_path)
@@ -148,7 +153,8 @@ class Library:
                      audience=data.get("audience", ""),
                      target_length_s=data.get("target_length_s") or None,
                      pick_best=data.get("pick_best", True),
-                     performance=data.get("performance") or "quiet")
+                     performance=data.get("performance") or "quiet",
+                     brand_kit=data.get("brand_kit") or None)
         p.write_json(p.brief_path, brief)
         counts = {"raw": link_paths(footage, p.dir("raw"), skip=self.root)}
         for key in ("references", "broll"):
@@ -314,13 +320,16 @@ def choose_folder(prompt: str = "Choose the folder with your footage") -> str | 
     return path.rstrip("/") or None if r.returncode == 0 else None
 
 
-def choose_files(prompt: str) -> list[str]:
+def choose_files(prompt: str, types=("public.movie", "public.audio"), multiple: bool = True) -> list[str]:
     """Native macOS file dialog, Cmd-click for several. [] if cancelled."""
     if platform.system() != "Darwin":
         return []
+    tlist = ", ".join(f'"{t}"' for t in types)
     script = ('activate\n'
-              f'set fs to choose file with prompt "{prompt}" of type {{"public.movie", "public.audio"}} '
-              'with multiple selections allowed default location (path to movies folder)\n'
+              f'set fs to choose file with prompt "{prompt}" of type {{{tlist}}} '
+              + ('with multiple selections allowed ' if multiple else '') +
+              'default location (path to movies folder)\n'
+              'if class of fs is not list then set fs to {fs}\n'
               'set out to ""\n'
               'repeat with f in fs\n'
               'set out to out & POSIX path of f & linefeed\n'
@@ -365,9 +374,20 @@ class AppHandler(Handler):
             return self.project_get(p, m.group(2))
         if path in ("/", "/index.html"):
             return self._file(PLAYER_DIR / "home.html")
+        if path in ("/kits", "/kits/"):
+            return self._file(PLAYER_DIR / "kits.html")
         if path == "/api/library":
             return self._json({"root": str(self.library.root), "projects": self.library.list(),
                                "machine": f"{platform.system()} {platform.machine()}"})
+        if path == "/api/kits":
+            return self._json({"kits": self.library.kits.list(),
+                               "grades": {k: v["label"] for k, v in GRADES.items()}})
+        if path == "/api/fonts":
+            if not hasattr(self.library, "_fonts"):
+                self.library._fonts = installed_fonts()
+            return self._json(self.library._fonts)
+        if path.startswith("/kits/") or path.startswith("/player/"):
+            return self.project_get(None, path)
         if path == "/api/browse":
             return self._json(browse(q.get("path")))
         if path == "/api/count":
@@ -418,6 +438,26 @@ class AppHandler(Handler):
                 if platform.system() == "Darwin":
                     subprocess.Popen(["open", str(p.root)])
                 return self._json({"ok": True, "path": str(p.root)})
+            if path == "/api/kits":
+                return self._json(self.library.kits.save(data))
+            if m := re.match(r"^/api/kits/([^/]+)/file$", path):
+                role = data.get("role")
+                kid = m.group(1)
+                if data.get("path"):  # e.g. an installed font picked from the list
+                    src = Path(data["path"])
+                else:
+                    types = ("public.image",) if role.startswith("logo") else ("public.font",)
+                    got = choose_files("Choose the " + ("logo" if role.startswith("logo") else "font") + " file",
+                                       types, multiple=False)
+                    if not got:
+                        return self._json({"cancelled": True})
+                    src = Path(got[0])
+                if not src.is_file():
+                    return self._json({"error": "file not found"}, 400)
+                return self._json(self.library.kits.add_file(kid, src, role))
+            if m := re.match(r"^/api/kits/([^/]+)/delete$", path):
+                self.library.kits.delete(m.group(1))
+                return self._json({"ok": True})
             if path == "/api/choose-files":
                 prompt = str(data.get("prompt") or "Choose your clips")[:120].replace('"', "'")
                 return self._json({"files": describe_files(choose_files(prompt))})
@@ -446,11 +486,11 @@ def serve_app(library: Library | None = None, port: int = 8765, open_browser: bo
     library = library or Library()
     ref: list = []
     handler = type("A", (AppHandler,), {"library": library, "jobs": {}, "server_ref": ref,
-                                        "project": None})
+                                        "project": None, "kits": library.kits})
     httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
     ref.append(httpd)
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
-    print(f"Brand Studio: {url}  (projects in {library.root})", flush=True)
+    print(f"obCINE: {url}  (projects in {library.root})", flush=True)
     if open_browser:
         import webbrowser
         webbrowser.open(url)

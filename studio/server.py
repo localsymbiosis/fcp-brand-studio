@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from . import render
+from . import styles as st_mod
 from .parse import summarize
 from .project import Project
 
@@ -52,9 +53,33 @@ def peaks(p: Project, mid: str, rate: int = 100) -> dict:
     return out
 
 
+def thumb(p: Project, mid: str, t: float) -> Path | None:
+    """Small JPEG frame for the filmstrip, cached per second of source."""
+    t = max(0, int(t))
+    out = p.work / "thumbs" / f"{mid}_{t}.jpg"
+    if out.exists():
+        return out
+    m = next((m for m in p.read_json(p.media_index_path, []) if m["id"] == mid), None)
+    if not m or not (m.get("proxy") or m.get("has_video")):
+        return None
+    out.parent.mkdir(parents=True, exist_ok=True)
+    import subprocess
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(t), "-i", str(p.root / (m.get("proxy") or m["path"])),
+                    "-frames:v", "1", "-vf", "scale=-2:72", "-q:v", "6", str(out)], capture_output=True)
+    return out if out.exists() else None
+
+
+def public_style(st: dict) -> dict:
+    out = {k: v for k, v in st.items() if k not in ("kit_dir",)}
+    if out.get("kit_data"):
+        out["kit_data"] = {k: v for k, v in out["kit_data"].items() if k != "_dir"}
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
     project: Project
     jobs: dict = {}
+    kits = None
 
     def log_message(self, fmt, *args):  # quiet
         pass
@@ -120,8 +145,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if path in ("", "/", "/roughcut"):
+        if path in ("", "/", "/roughcut", "/edit"):
             return self._file(PLAYER_DIR / "roughcut.html")
+        if path == "/export":
+            return self._file(PLAYER_DIR / "export.html")
         if path.startswith("/player/"):
             f = (PLAYER_DIR / path[len("/player/"):]).resolve()
             if PLAYER_DIR.resolve() in f.parents:
@@ -146,6 +173,37 @@ class Handler(BaseHTTPRequestHandler):
             if not m:
                 return self._json({"error": "unknown media"}, 404)
             return self._file(p.root / (m.get("proxy") or m["path"]))
+        if path == "/api/style":
+            return self._json({"style": public_style(st_mod.project_style(p, self.kits)),
+                               "grades": {k: {"label": v["label"], "css": v["css"]} for k, v in st_mod.GRADES.items()},
+                               "kits": [{"id": k["id"], "name": k["name"]} for k in (self.kits.list() if self.kits else [])]})
+        if path == "/api/overlays":
+            rc = p.read_json(p.roughcut_path)
+            if not rc:
+                return self._json({"captions": [], "titles": []})
+            edl = render.edit_list(p, rc)
+            clips = {c["id"]: c for c in rc["clips"]}
+            return self._json({"captions": st_mod.caption_lines(edl, clips),
+                               "titles": st_mod.title_cards(edl, clips, rc.get("questions") or [])})
+        if path.startswith("/api/thumb/"):
+            from urllib.parse import parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            f = thumb(p, path.rsplit("/", 1)[1], float((q.get("t") or ["0"])[0]))
+            return self._file(f) if f else self._json({"error": "no frame"}, 404)
+        if path.startswith("/player/") or path.startswith("/assets/"):
+            sub = path.split("/player/", 1)[-1] if path.startswith("/player/") else "assets/" + path[len("/assets/"):]
+            f = (PLAYER_DIR / sub).resolve()
+            if PLAYER_DIR.resolve() in f.parents:
+                return self._file(f)
+        if path.startswith("/kits/") and self.kits:
+            _, _, kid, name = path.split("/", 3)
+            f = (self.kits.path(kid) / name).resolve()
+            if self.kits.path(kid) in f.parents:
+                return self._file(f)
+        if path == "/deliverables":
+            files = sorted((p.dir("deliverables")).glob("*"), key=lambda f: -f.stat().st_mtime)
+            return self._json([{"name": f.name, "mb": round(f.stat().st_size / 1e6, 1)} for f in files
+                               if f.suffix.lower() in (".mp4", ".mov", ".fcpxml", ".edl")])
         if path.startswith("/api/peaks/"):
             return self._json(peaks(p, path.rsplit("/", 1)[1]))
         if path == "/renders/roughcut_preview.mp4":
@@ -187,6 +245,39 @@ class Handler(BaseHTTPRequestHandler):
                 notes.append(note)
                 p.write_json(p.work / "notes.json", notes)
                 return self._json(note)
+            if path == "/api/style":
+                st_mod.save_style(p, data)
+                return self._json({"style": public_style(st_mod.project_style(p, self.kits))})
+            if path == "/api/export":
+                job = f"export-{int(time.time())}"
+                self.jobs[job] = {"status": "running", "progress": 0}
+                style = st_mod.project_style(p, self.kits)
+
+                def work_export():
+                    try:
+                        def prog(f):
+                            self.jobs[job] = {"status": "running", "progress": round(f, 3)}
+                        out = render.render_final(p, style, data, progress=prog, log=lambda *_: None)
+                        extra = []
+                        if data.get("interchange", True):
+                            extra = [render.export_fcpxml(p).name, render.export_edl(p).name]
+                        p.set_stage("final", "done", file=out.name)
+                        self.jobs[job] = {"status": "done", "progress": 1, "file": out.name, "extra": extra,
+                                          "path": str(out)}
+                    except Exception as e:
+                        self.jobs[job] = {"status": "error", "error": str(e)[-600:]}
+                threading.Thread(target=work_export, daemon=True).start()
+                return self._json({"job": job})
+            if path == "/api/reveal":
+                import platform
+                import subprocess
+                target = p.dir("deliverables")
+                name = data.get("file")
+                if name and (target / name).exists():
+                    target = target / name
+                if platform.system() == "Darwin":
+                    subprocess.Popen(["open", "-R", str(target)] if target.is_file() else ["open", str(target)])
+                return self._json({"ok": True})
             if path == "/api/render":
                 job = f"render-{int(time.time())}"
                 self.jobs[job] = {"status": "running"}

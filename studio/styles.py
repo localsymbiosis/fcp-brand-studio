@@ -1,0 +1,321 @@
+"""Brand kits and how they're applied to an edit.
+
+A brand kit lives in <library>/.brand-kits/<id>/kit.json with its logo and
+font files beside it. A project points at one kit and keeps its own on/off
+choices in work/style.json. The same style drives the live preview (CSS) and
+the final render (ffmpeg filters + an ASS subtitle file for captions/titles),
+so what you approve is what you get.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import time
+from pathlib import Path
+
+from .project import Project
+
+# --- colour grade presets -------------------------------------------------------
+# ffmpeg filter chain + a CSS filter that approximates it for the live preview.
+GRADES = {
+    "natural": {"label": "Natural", "ff": "", "css": "none"},
+    "clean-bright": {"label": "Clean & bright",
+                     "ff": "eq=brightness=0.04:contrast=1.05:saturation=1.08,curves=all='0/0.02 0.5/0.55 1/1'",
+                     "css": "brightness(1.07) contrast(1.05) saturate(1.08)"},
+    "warm-film": {"label": "Warm film",
+                  "ff": "colorbalance=rs=0.06:gs=0.02:bs=-0.06:rm=0.04:bm=-0.04,eq=contrast=0.96:saturation=0.92,"
+                        "curves=all='0/0.05 1/0.96'",
+                  "css": "sepia(0.18) saturate(0.95) contrast(0.96) brightness(1.02)"},
+    "teal-orange": {"label": "Teal & orange",
+                    "ff": "colorbalance=rs=-0.08:bs=0.08:rh=0.08:bh=-0.08,eq=contrast=1.08:saturation=1.12",
+                    "css": "contrast(1.08) saturate(1.12) hue-rotate(-6deg)"},
+    "moody": {"label": "Moody",
+              "ff": "eq=brightness=-0.04:contrast=1.12:saturation=0.78,curves=all='0/0 0.25/0.18 0.75/0.75 1/0.94'",
+              "css": "brightness(0.93) contrast(1.12) saturate(0.78)"},
+    "punchy": {"label": "Punchy", "ff": "eq=contrast=1.15:saturation=1.3",
+               "css": "contrast(1.15) saturate(1.3)"},
+    "bw": {"label": "Black & white", "ff": "hue=s=0,eq=contrast=1.1",
+           "css": "grayscale(1) contrast(1.1)"},
+}
+
+DEFAULT_KIT = {
+    "name": "Untitled kit",
+    "logo": None,            # file name inside the kit folder
+    "logo_light": None,      # optional version for dark backgrounds
+    "colors": {"primary": "#B5B0D6", "secondary": "#2A2A31", "accent": "#E8B04B",
+               "text": "#F2F1EE", "background": "#141416"},
+    "fonts": {"heading": None, "body": None},   # {"family": ..., "file": ...}
+    "voice": {"tone": "", "do": "", "dont": "", "sample": ""},
+    "captions": {"style": "box", "position": "bottom", "size": 5.2, "uppercase": False,
+                 "highlight": True},
+    "titles": {"style": "lower-third"},
+    "logo_corner": "top-right",
+    "grade": "natural",
+    "end_card": {"enabled": True, "text": "", "seconds": 3},
+}
+
+DEFAULT_STYLE = {"kit": None, "captions": True, "titles": True, "logo": True,
+                 "grade": None, "end_card": True}
+
+FONT_EXT = {".ttf", ".otf", ".ttc"}
+
+
+def slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:40] or "kit"
+
+
+def deep_merge(base: dict, over: dict) -> dict:
+    out = json.loads(json.dumps(base))
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+class Kits:
+    def __init__(self, library_root: Path):
+        self.root = Path(library_root) / ".brand-kits"
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def path(self, kid: str) -> Path:
+        p = (self.root / kid).resolve()
+        if p.parent != self.root.resolve():
+            raise KeyError(kid)
+        return p
+
+    def get(self, kid: str | None) -> dict | None:
+        if not kid:
+            return None
+        f = self.path(kid) / "kit.json"
+        if not f.exists():
+            return None
+        kit = deep_merge(DEFAULT_KIT, json.loads(f.read_text()))
+        kit["id"] = kid
+        return kit
+
+    def list(self) -> list[dict]:
+        out = []
+        for d in sorted(self.root.iterdir()):
+            if (d / "kit.json").exists():
+                out.append(self.get(d.name))
+        return sorted(out, key=lambda k: k.get("updated", 0), reverse=True)
+
+    def save(self, data: dict) -> dict:
+        kid = data.get("id") or slug(data.get("name") or "kit")
+        if not data.get("id"):
+            base, i = kid, 2
+            while (self.root / kid).exists():
+                kid, i = f"{base}-{i}", i + 1
+        d = self.path(kid)
+        d.mkdir(parents=True, exist_ok=True)
+        current = self.get(kid) or {}
+        kit = deep_merge(deep_merge(DEFAULT_KIT, current), {k: v for k, v in data.items() if k != "id"})
+        kit["updated"] = time.time()
+        kit.pop("id", None)
+        (d / "kit.json").write_text(json.dumps(kit, indent=2))
+        return self.get(kid)
+
+    def add_file(self, kid: str, src: Path, role: str) -> dict:
+        """Copy a logo or font file into the kit (so the kit survives the
+        original being moved) and point the kit at it."""
+        d = self.path(kid)
+        dst = d / f"{role}{src.suffix.lower()}"
+        for old in d.glob(f"{role}.*"):
+            old.unlink()
+        shutil.copy(src, dst)
+        if role in ("logo", "logo_light"):
+            return self.save({"id": kid, role: dst.name})
+        if role in ("font_heading", "font_body"):
+            fam = font_family(dst) or src.stem
+            return self.save({"id": kid, "fonts": {role.split("_")[1]: {"family": fam, "file": dst.name}}})
+        raise ValueError(role)
+
+    def delete(self, kid: str) -> None:
+        shutil.rmtree(self.path(kid))
+
+
+def font_family(path: Path) -> str | None:
+    """Family name from a TTF/OTF 'name' table (no extra dependencies)."""
+    import struct
+    try:
+        data = path.read_bytes()
+        off = 0
+        if data[:4] == b"ttcf":
+            off = struct.unpack(">I", data[12:16])[0]
+        num = struct.unpack(">H", data[off + 4:off + 6])[0]
+        for i in range(num):
+            rec = off + 12 + 16 * i
+            tag = data[rec:rec + 4]
+            if tag == b"name":
+                toff = struct.unpack(">I", data[rec + 8:rec + 12])[0]
+                count, soff = struct.unpack(">HH", data[toff + 2:toff + 6])
+                best = None
+                for j in range(count):
+                    r = toff + 6 + 12 * j
+                    pid, eid, lid, nid, ln, o = struct.unpack(">HHHHHH", data[r:r + 12])
+                    if nid in (16, 1):
+                        raw = data[toff + soff + o: toff + soff + o + ln]
+                        name = raw.decode("utf-16-be" if pid in (0, 3) else "latin-1", "ignore").strip()
+                        if name and (best is None or nid == 16):
+                            best = name
+                return best
+    except Exception:
+        return None
+    return None
+
+
+def installed_fonts() -> list[dict]:
+    """Fonts on this Mac (user, local and system folders), one per family."""
+    dirs = [Path.home() / "Library" / "Fonts", Path("/Library/Fonts"), Path("/System/Library/Fonts"),
+            Path("/System/Library/Fonts/Supplemental"), Path("/usr/share/fonts")]
+    seen = {}
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for f in d.rglob("*"):
+            if f.suffix.lower() in FONT_EXT and not f.name.startswith("."):
+                fam = font_family(f) or f.stem
+                if fam.startswith(".") or fam in seen:
+                    continue
+                seen[fam] = str(f)
+    return [{"family": k, "file": v} for k, v in sorted(seen.items(), key=lambda kv: kv[0].lower())]
+
+
+# --- project style --------------------------------------------------------------
+
+def project_style(project: Project, kits: Kits | None) -> dict:
+    st = deep_merge(DEFAULT_STYLE, project.read_json(project.work / "style.json", {}) or {})
+    if not st.get("kit"):
+        st["kit"] = project.brief.get("brand_kit")
+    kit = kits.get(st["kit"]) if kits and st.get("kit") else None
+    if kit:
+        kit["_dir"] = str(kits.path(kit["id"]))
+        st["kit_dir"] = kit["_dir"]
+    st["kit_data"] = kit
+    st["grade_used"] = st.get("grade") or (kit or {}).get("grade") or "natural"
+    return st
+
+
+def save_style(project: Project, data: dict) -> dict:
+    cur = project.read_json(project.work / "style.json", {}) or {}
+    cur.update({k: v for k, v in data.items() if k in DEFAULT_STYLE})
+    project.write_json(project.work / "style.json", cur)
+    return cur
+
+
+# --- ASS subtitles: captions + question title cards ------------------------------
+
+def _ass_color(hex_color: str, alpha: int = 0) -> str:
+    h = (hex_color or "#FFFFFF").lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    r, g, b = h[0:2], h[2:4], h[4:6]
+    return f"&H{alpha:02X}{b}{g}{r}".upper()
+
+
+def _ass_time(t: float) -> str:
+    t = max(0.0, t)
+    h, rem = divmod(t, 3600)
+    m, s = divmod(rem, 60)
+    return f"{int(h)}:{int(m):02d}:{s:05.2f}"
+
+
+def _esc(text: str) -> str:
+    return text.replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", " ")
+
+
+def caption_lines(edl: list[dict], clips: dict, max_words: int = 7, max_s: float = 3.2) -> list[dict]:
+    """Group kept words into short caption lines on the edit's timeline."""
+    lines = []
+    for piece in edl:
+        c = clips[piece["clip"]]
+        words = [w for w in c["words"] if piece["in"] <= (w["s"] + w["e"]) / 2 <= piece["out"]
+                 and not w.get("filler")]
+        cur = []
+        for w in words:
+            rs = piece["rec_in"] + (w["s"] - piece["in"])
+            re_ = piece["rec_in"] + (min(w["e"], piece["out"]) - piece["in"])
+            if cur and (len(cur) >= max_words or re_ - cur[0]["s"] > max_s
+                        or cur[-1]["w"].rstrip().endswith((".", "?", "!"))):
+                lines.append({"s": cur[0]["s"], "e": cur[-1]["e"], "words": cur})
+                cur = []
+            cur.append({"w": w["w"], "s": rs, "e": re_})
+        if cur:
+            lines.append({"s": cur[0]["s"], "e": cur[-1]["e"], "words": cur})
+    for a, b in zip(lines, lines[1:]):  # hold each line until the next starts (short gaps)
+        if 0 < b["s"] - a["e"] < 0.6:
+            a["e"] = b["s"]
+    return lines
+
+
+def title_cards(edl: list[dict], clips: dict, questions: list[dict], seconds: float = 3.0) -> list[dict]:
+    """A lower-third with the question text at the start of each question's
+    first answer in the edit."""
+    qtext = {q["id"]: q["text"] for q in questions or []}
+    out, last = [], None
+    for piece in edl:
+        c = clips[piece["clip"]]
+        qid = c.get("question_id")
+        if qid and qid != last and qid in qtext:
+            out.append({"s": piece["rec_in"] + 0.2, "e": piece["rec_in"] + 0.2 + seconds, "text": qtext[qid]})
+        last = qid or last
+    return out
+
+
+def build_ass(edl: list[dict], clips: dict, questions: list[dict], style: dict,
+              width: int, height: int) -> str:
+    kit = style.get("kit_data") or DEFAULT_KIT
+    col = kit["colors"]
+    cap = kit["captions"]
+    body = (kit["fonts"].get("body") or {}).get("family") or "Helvetica Neue"
+    head = (kit["fonts"].get("heading") or {}).get("family") or body
+    size = round(height * cap.get("size", 5.2) / 100)
+    box = cap.get("style", "box") == "box"
+    align = {"bottom": 2, "middle": 5, "top": 8}.get(cap.get("position", "bottom"), 2)
+    margin_v = round(height * (0.08 if align != 5 else 0))
+    styles = [
+        # Name, Font, Size, Primary, Secondary, Outline, Back, Bold, Italic, U, S, ScX, ScY, Sp, Ang,
+        # BorderStyle, Outline, Shadow, Align, ML, MR, MV, Enc
+        f"Style: Caption,{body},{size},{_ass_color(col['text'])},{_ass_color(col['accent'])},"
+        f"{_ass_color('#000000', 0x40)},{_ass_color(col['background'], 0x50)},-1,0,0,0,100,100,0,0,"
+        f"{4 if box else 1},{round(size * 0.22) if box else max(2, size // 14)},0,{align},"
+        f"{width // 10},{width // 10},{margin_v},1",
+        f"Style: Title,{head},{round(height * 0.042)},{_ass_color(col['text'])},{_ass_color(col['text'])},"
+        f"{_ass_color(col['primary'])},{_ass_color(col['secondary'], 0x30)},-1,0,0,0,100,100,1,0,"
+        f"3,{round(height * 0.018)},0,1,{round(width * 0.06)},{width // 10},"
+        f"{round(height * (0.24 if align == 2 else 0.1))},1",
+    ]
+    events = []
+    if style.get("captions"):
+        hl = _ass_color(col["accent"])
+        for ln in caption_lines(edl, clips):
+            if cap.get("highlight"):
+                # karaoke-style: the spoken word lights up in the accent colour
+                parts = []
+                for w in ln["words"]:
+                    k = max(1, round((w["e"] - w["s"]) * 100))
+                    parts.append(f"{{\\kf{k}}}{_esc(w['w'].upper() if cap.get('uppercase') else w['w'])} ")
+                text = "".join(parts).strip()
+                events.append(f"Dialogue: 0,{_ass_time(ln['s'])},{_ass_time(ln['e'])},Caption,,0,0,0,,"
+                              f"{{\\1c{hl}\\2c{_ass_color(col['text'])}}}{text}")
+            else:
+                t = " ".join(w["w"] for w in ln["words"])
+                events.append(f"Dialogue: 0,{_ass_time(ln['s'])},{_ass_time(ln['e'])},Caption,,0,0,0,,"
+                              f"{_esc(t.upper() if cap.get('uppercase') else t)}")
+    if style.get("titles"):
+        for tc in title_cards(edl, clips, questions):
+            events.append(f"Dialogue: 1,{_ass_time(tc['s'])},{_ass_time(tc['e'])},Title,,0,0,0,,"
+                          f"{{\\fad(250,250)}}{_esc(tc['text'])}")
+    return "\n".join([
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}", f"PlayResY: {height}",
+        "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        *styles, "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        *events, ""])

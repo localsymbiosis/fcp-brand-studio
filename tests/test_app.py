@@ -63,7 +63,7 @@ def test_new_project_flow(footage, tmp_path, monkeypatch):
                                                   "performance": "fast"}).read())["slug"]
         assert (lib.root / slug2 / "raw" / "Shoot" / "Card A" / "cam_A001.mp4").is_symlink()
         # per-project player + API
-        assert "Rough cut" in urllib.request.urlopen(base + f"/p/{slug.replace(' ', '%20')}/").read().decode()
+        assert "obCINE" in urllib.request.urlopen(base + f"/p/{slug.replace(' ', '%20')}/").read().decode()
         rc = get(f"/p/{slug}/api/project")["roughcut"]
         assert [c["question_id"] for c in rc["clips"] if c["kind"] == "answer"] == ["Q1", "Q2"]
         # bad footage folder

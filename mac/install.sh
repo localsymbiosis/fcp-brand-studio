@@ -1,10 +1,13 @@
 #!/bin/bash
-# Installs Brand Studio as a double-click Mac app. Safe to run again to update.
+# Installs obCINE as a double-click Mac app. Safe to run again to update.
 #   bash mac/install.sh            (from a checkout of the repo)
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 SUPPORT="$HOME/Library/Application Support/Brand Studio"
-if [ -w /Applications ]; then APP="/Applications/Brand Studio.app"; else APP="$HOME/Applications/Brand Studio.app"; mkdir -p "$HOME/Applications"; fi
+if [ -w /Applications ]; then APP="/Applications/obCINE.app"; else APP="$HOME/Applications/obCINE.app"; mkdir -p "$HOME/Applications"; fi
+# The app used to be called "Brand Studio": remove the old bundle (settings and projects are kept)
+OLD_APP="$(dirname "$APP")/Brand Studio.app"
+rm -rf "$OLD_APP" "$HOME/Applications/Brand Studio.app"
 mkdir -p "$SUPPORT" "$HOME/Library/Logs"
 
 echo "→ Copying app files"
@@ -38,20 +41,20 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Brand Studio</string>
-  <key>CFBundleDisplayName</key><string>Brand Studio</string>
-  <key>CFBundleIdentifier</key><string>local.brandstudio.app</string>
+  <key>CFBundleName</key><string>obCINE</string>
+  <key>CFBundleDisplayName</key><string>obCINE</string>
+  <key>CFBundleIdentifier</key><string>local.obcine.app</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleExecutable</key><string>Brand Studio</string>
+  <key>CFBundleExecutable</key><string>obCINE</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-cat > "$APP/Contents/MacOS/Brand Studio" <<'LAUNCH'
+cat > "$APP/Contents/MacOS/obCINE" <<'LAUNCH'
 #!/bin/bash
 SUPPORT="$HOME/Library/Application Support/Brand Studio"
-LOG="$HOME/Library/Logs/Brand Studio.log"
+LOG="$HOME/Library/Logs/obCINE.log"
 URL="http://127.0.0.1:8765/"
 if curl -s -o /dev/null "$URL"; then open "$URL"; exit 0; fi
 cd "$SUPPORT/app"
@@ -59,7 +62,7 @@ nohup "$SUPPORT/venv/bin/python" -m studio app --no-browser >>"$LOG" 2>&1 &
 for i in $(seq 1 60); do sleep 0.5; curl -s -o /dev/null "$URL" && break; done
 open "$URL"
 LAUNCH
-chmod +x "$APP/Contents/MacOS/Brand Studio"
+chmod +x "$APP/Contents/MacOS/obCINE"
 if [ -f "$SRC/mac/icon.png" ] && command -v iconutil >/dev/null; then
   T="$(mktemp -d)/icon.iconset"; mkdir -p "$T"
   for s in 16 32 128 256 512; do
@@ -70,9 +73,21 @@ if [ -f "$SRC/mac/icon.png" ] && command -v iconutil >/dev/null; then
 fi
 touch "$APP"
 mdimport "$APP" 2>/dev/null || true
-if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "Brand%20Studio.app"; then
+if [ -x "$SUPPORT/venv/bin/python" ]; then
+  # drop the old "Brand Studio" Dock tile
+  "$SUPPORT/venv/bin/python" - <<'PY' || true
+import plistlib, subprocess
+d = plistlib.loads(subprocess.run(["defaults", "export", "com.apple.dock", "-"], capture_output=True, check=True).stdout)
+apps = d.get("persistent-apps", [])
+keep = [a for a in apps if "Brand%20Studio.app" not in str(a)]
+if keep and len(keep) != len(apps):
+    d["persistent-apps"] = keep
+    subprocess.run(["defaults", "import", "com.apple.dock", "-"], input=plistlib.dumps(d), check=True)
+PY
+fi
+if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "obCINE.app"; then
   defaults write com.apple.dock persistent-apps -array-add "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$APP</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>"
   killall Dock 2>/dev/null || true
 fi
-mkdir -p "$HOME/Movies/Brand Studio Projects"
+mkdir -p "$HOME/Movies/obCINE Projects"
 echo "✓ Installed at $APP (and in the Dock)."

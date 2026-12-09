@@ -182,7 +182,7 @@ def test_server_roundtrip(project):
     try:
         data = json.loads(urllib.request.urlopen(base + "/api/project").read())
         rc = data["roughcut"]
-        assert "Rough cut" in urllib.request.urlopen(base + "/").read().decode()
+        assert "obCINE" in urllib.request.urlopen(base + "/").read().decode()
         mid = rc["clips"][0]["media"]
         req = urllib.request.Request(base + f"/media/{mid}", headers={"Range": "bytes=0-99"})
         r = urllib.request.urlopen(req)

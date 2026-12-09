@@ -2,8 +2,11 @@
 optional finishing in Final Cut Pro, DaVinci Resolve or Premiere."""
 from __future__ import annotations
 
+import re
+import shutil
 import subprocess
 import tempfile
+import time
 from fractions import Fraction
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -162,3 +165,189 @@ def export_edl(project: Project, out: Path | None = None, title: str = "ROUGH CU
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines))
     return out
+
+
+# --- final export (brand kit applied) ---------------------------------------------
+
+RES = {"2160": 2160, "1080": 1080, "720": 720}
+BITRATE = {2160: 40, 1080: 12, 720: 6}  # Mbit/s for "high"; "standard" is 60%
+
+
+def _run_progress(cmd: list[str], total: float, cb=None, cwd=None) -> None:
+    """Run ffmpeg reporting progress (0..1) from its -progress output."""
+    from .ingest import low_priority
+    p = subprocess.Popen(low_priority(cmd[:1] + ["-progress", "pipe:1", "-nostats"] + cmd[1:]),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd)
+    for line in p.stdout:
+        if cb and line.startswith("out_time_us=") and total:
+            try:
+                cb(min(1.0, int(line.split("=")[1]) / 1e6 / total))
+            except ValueError:
+                pass
+    err = p.stderr.read()
+    if p.wait() != 0:
+        raise RuntimeError(err[-2000:])
+
+
+def _video_encoder(fmt: str, height: int, quality: str) -> list[str]:
+    from .ingest import hw_encoder
+    hw = hw_encoder()
+    if fmt == "prores":
+        enc = "prores_videotoolbox" if hw else "prores_ks"
+        args = ["-c:v", enc, "-profile:v", "3" if quality == "high" else "2"]
+        return args + (["-pix_fmt", "yuv422p10le"] if enc == "prores_ks" else [])
+    mb = BITRATE.get(height, 12) * (1.0 if quality == "high" else 0.6)
+    if hw:
+        return ["-c:v", hw, "-b:v", f"{mb:.0f}M", "-maxrate", f"{mb * 1.5:.0f}M", "-pix_fmt", "yuv420p",
+                "-profile:v", "high"]
+    return ["-c:v", "libx264", "-preset", "medium", "-crf", "17" if quality == "high" else "21",
+            "-pix_fmt", "yuv420p"]
+
+
+def render_final(project: Project, style: dict, opts: dict | None = None, progress=None,
+                 log=print) -> Path:
+    """Full-quality render from the original footage with the brand kit applied:
+    colour grade, captions, question titles, logo and end card."""
+    from . import styles as st
+    opts = {"format": "mp4", "resolution": "1080", "quality": "high", "captions": True,
+            "audio": True, **(opts or {})}
+    rc = project.read_json(project.roughcut_path)
+    edl = edit_list(project, rc)
+    if not edl:
+        raise ValueError("The cut is empty.")
+    media_all = {m["id"]: m for m in project.read_json(project.media_index_path, [])}
+    clips = {c["id"]: c for c in rc["clips"]}
+    kit = style.get("kit_data")
+    H = RES.get(str(opts["resolution"]), 1080)
+    src0 = edl[0]["media"]
+    aspect = (src0.get("width") or 16) / (src0.get("height") or 9)
+    W = int(round(H * aspect / 2) * 2)
+    fps = min(60, round(src0.get("fps") or 30))
+    grade = st.GRADES.get(style.get("grade_used") or "natural", st.GRADES["natural"])["ff"]
+    total = edl[-1]["rec_out"]
+    end_s = float((kit or {}).get("end_card", {}).get("seconds", 3)) if (kit and style.get("end_card")) else 0
+    title = re.sub(r"[^\w\- ]+", "", project.brief.get("title") or project.root.name).strip() or "Edit"
+    ext = "mov" if opts["format"] in ("mov", "prores") else "mp4"
+    out = project.dir("deliverables") / f"{title} - {time.strftime('%Y-%m-%d %H%M')}.{ext}"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    weight_parts = 0.6
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        parts = []
+        for i, p in enumerate(edl):
+            m = p["media"]
+            dur = p["out"] - p["in"]
+            part = tdp / f"p{i:05d}.mov"
+            vf = [f"scale={W}:{H}:force_original_aspect_ratio=decrease",
+                  f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2", f"fps={fps}", "format=yuv420p"]
+            if grade:
+                vf.insert(2, grade)
+            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{p['in']:.3f}", "-t", f"{dur:.3f}",
+                   "-i", str(project.root / m["path"])]
+            amap = "0:a:0?"
+            sync = m.get("synced_audio")
+            if sync:
+                ext_m = media_all[sync["media"]]
+                cmd += ["-ss", f"{max(0.0, p['in'] - sync['offset']):.3f}", "-t", f"{dur:.3f}",
+                        "-i", str(project.root / ext_m["path"])]
+                amap = "1:a:0"
+            cmd += ["-map", "0:v:0", "-map", amap, "-vf", ",".join(vf),
+                    "-af", f"afade=t=in:d={FADE},afade=t=out:st={max(0, dur - FADE):.3f}:d={FADE},aresample=48000",
+                    "-ac", "2", "-c:v", "prores_ks", "-profile:v", "0", "-c:a", "pcm_s16le", "-shortest", str(part)]
+            _ff_low(cmd)
+            parts.append(part)
+            if progress:
+                progress(weight_parts * (i + 1) / len(edl))
+        if end_s:
+            parts.append(_end_card(project, kit, tdp, W, H, fps, end_s, st))
+        lst = tdp / "list.txt"
+        lst.write_text("".join(f"file '{p.name}'\n" for p in parts))
+        # final pass: logo + captions/titles over the joined cut
+        inputs = ["-f", "concat", "-safe", "0", "-i", "list.txt"]
+        chain = "[0:v]"
+        filters = []
+        logo_file = None
+        if kit and style.get("logo") and (kit.get("logo_light") or kit.get("logo")):
+            logo_file = Path(style["kit_dir"]) / (kit.get("logo_light") or kit.get("logo"))
+        if logo_file and logo_file.exists():
+            inputs += ["-loop", "1", "-i", str(logo_file)]
+            lw = int(W * 0.11)
+            corner = kit.get("logo_corner", "top-right")
+            mx, my = int(W * 0.035), int(H * 0.05)
+            x = f"W-w-{mx}" if "right" in corner else str(mx)
+            y = f"H-h-{my}" if "bottom" in corner else str(my)
+            filters.append(f"[1:v]scale={lw}:-1,format=rgba,colorchannelmixer=aa=0.85[lg]")
+            filters.append(f"{chain}[lg]overlay={x}:{y}:shortest=1:enable='lt(t,{total:.3f})'[v1]")
+            chain = "[v1]"
+        if opts.get("captions") or style.get("titles"):
+            s2 = dict(style, captions=bool(opts.get("captions") and style.get("captions")))
+            (tdp / "subs.ass").write_text(st.build_ass(edl, clips, rc.get("questions") or [], s2, W, H))
+            fontsdir = ""
+            if style.get("kit_dir") and Path(style["kit_dir"]).is_dir():
+                (tdp / "fonts").mkdir()
+                for f in Path(style["kit_dir"]).iterdir():
+                    if f.suffix.lower() in st.FONT_EXT:
+                        shutil.copy(f, tdp / "fonts" / f.name)
+                fontsdir = ":fontsdir=fonts"
+            filters.append(f"{chain}ass=subs.ass{fontsdir}[v2]")
+            chain = "[v2]"
+        cmd = ["ffmpeg", "-y", "-v", "error", *inputs]
+        if filters:
+            cmd += ["-filter_complex", ";".join(filters), "-map", chain]
+        else:
+            cmd += ["-map", "0:v"]
+        if opts.get("audio", True):
+            cmd += ["-map", "0:a?", "-c:a", "aac" if ext == "mp4" else "pcm_s16le", "-b:a", "256k"]
+        cmd += _video_encoder(opts["format"], H, opts["quality"])
+        if ext == "mp4":
+            cmd += ["-movflags", "+faststart"]
+        cmd += ["-r", str(fps), str(out)]
+        _run_progress(cmd, total + end_s,
+                      (lambda f: progress(weight_parts + (1 - weight_parts) * f)) if progress else None, cwd=td)
+    log(f"exported {out}")
+    return out
+
+
+def _ff_low(cmd):
+    from .ingest import low_priority
+    r = subprocess.run(low_priority(cmd), capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr[-2000:])
+
+
+def _end_card(project, kit, tdp: Path, W: int, H: int, fps: int, seconds: float, st) -> Path:
+    col = kit["colors"]
+    out = tdp / "zz_end.mov"
+    logo = None
+    for key in ("logo_light", "logo"):
+        if kit.get(key):
+            f = Path(project_kit_dir(kit)) / kit[key]
+            if f.exists():
+                logo = f
+                break
+    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+           "-i", f"color=c={col['background'].lstrip('#') and '0x' + col['background'].lstrip('#')}:s={W}x{H}:r={fps}:d={seconds}",
+           "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={seconds}"]
+    fc = "[0:v]null[b]"
+    if logo:
+        cmd += ["-loop", "1", "-t", f"{seconds}", "-i", str(logo)]
+        fc = (f"[2:v]scale=-1:{int(H * 0.22)},format=rgba[l];"
+              f"[0:v][l]overlay=(W-w)/2:(H-h)/2-{int(H * 0.04)}:shortest=1[b]")
+    text = (kit.get("end_card") or {}).get("text") or ""
+    fade = f"fade=t=in:st=0:d=0.4,fade=t=out:st={max(0, seconds - 0.5):.2f}:d=0.5"
+    if text:
+        ff = (kit["fonts"].get("heading") or {}).get("file")
+        fontfile = f":fontfile='{Path(project_kit_dir(kit)) / ff}'" if ff else ""
+        safe = text.replace("'", "’").replace(":", "\\:")
+        fc += (f";[b]drawtext=text='{safe}'{fontfile}:fontcolor=0x{col['text'].lstrip('#')}:"
+               f"fontsize={int(H * 0.045)}:x=(w-text_w)/2:y=h*0.7[b2];[b2]{fade},format=yuv420p[v]")
+    else:
+        fc += f";[b]{fade},format=yuv420p[v]"
+    cmd += ["-filter_complex", fc, "-map", "[v]", "-map", "1:a", "-c:v", "prores_ks", "-profile:v", "0",
+            "-c:a", "pcm_s16le", "-t", f"{seconds}", str(out)]
+    _ff_low(cmd)
+    return out
+
+
+def project_kit_dir(kit: dict) -> str:
+    return kit.get("_dir", "")

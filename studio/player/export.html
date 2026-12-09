@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Export · obCINE</title>
+<link rel="icon" href="/player/assets/favicon.png">
+<link rel="stylesheet" href="/player/obcine.css">
+<script src="/player/common.js"></script>
+<style>
+  main { max-width: 980px; margin: 0 auto; padding: 44px 32px 80px; display: grid; grid-template-columns: 1fr 1.1fr; gap: 36px; align-items: start; }
+  h1 { font-size: 34px; } .lead { color: var(--dim); margin: 6px 0 26px; }
+  .poster { position: relative; aspect-ratio: 16/9; border-radius: 14px; overflow: hidden; background: #000; border: 1px solid var(--line); box-shadow: var(--shadow); }
+  .poster #poster { width: 100%; height: 100%; object-fit: cover; }
+  .poster .logo { position: absolute; width: 12%; top: 5%; right: 4%; opacity: .85; }
+  .meta h3 { font-size: 20px; margin-top: 16px; } .meta p { color: var(--dim); margin: 4px 0 0; }
+  .row { display: grid; grid-template-columns: 130px 1fr; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+  .row > span:first-child { color: var(--dim); font-size: 13.5px; }
+  .actions { margin-top: 26px; display: flex; gap: 10px; align-items: center; }
+  .actions .primary { flex: 1; justify-content: center; padding: 13px; font-size: 15px; }
+  #done { margin-top: 18px; padding: 14px; border-radius: 12px; background: rgba(143,214,166,.08); border: 1px solid rgba(143,214,166,.25); display: none; }
+  .err { color: var(--bad); margin-top: 12px; font-size: 13.5px; }
+  .tip { font-size: 12.5px; color: var(--faint); margin-top: 6px; }
+</style>
+</head>
+<body>
+<div id="top"></div>
+<main>
+  <section class="meta">
+    <div class="poster"><img id="poster" alt=""><img class="logo" id="plogo" alt="" style="display:none"></div>
+    <h3 id="title"></h3><p id="facts"></p>
+    <p id="kitline" style="margin-top:10px"></p>
+  </section>
+  <section>
+    <div class="eyebrow">Step 3</div><h1>Export your edit</h1><p class="lead">Rendered from your original footage at full quality, with your brand applied.</p>
+    <div class="row"><span>Format</span><div class="seg" data-opt="format"><span data-v="mp4" class="on">MP4</span><span data-v="prores">ProRes (MOV)</span></div></div>
+    <div class="row"><span>Resolution</span><div class="seg" data-opt="resolution"><span data-v="2160">4K</span><span data-v="1080" class="on">1080p</span><span data-v="720">720p</span></div></div>
+    <div class="row"><span>Quality</span><div class="seg" data-opt="quality"><span data-v="high" class="on">High</span><span data-v="standard">Standard (smaller file)</span></div></div>
+    <div class="row"><span>Burn in captions</span><div><span class="toggle on" data-tog="captions"></span></div></div>
+    <div class="row"><span>Include audio</span><div><span class="toggle on" data-tog="audio"></span></div></div>
+    <div class="row"><span>Editing files</span><div style="display:flex;align-items:center;gap:12px"><span class="toggle on" data-tog="interchange"></span>
+      <span class="dim" style="font-size:13px">Also save a timeline for Final Cut, Resolve or Premiere</span></div></div>
+    <div class="row"><span>Saves to</span><div><button class="ghost" id="reveal" style="padding-left:0">📁 This project's deliverables folder</button></div></div>
+    <div class="actions"><a class="btn" href="./">‹ Back to edit</a><button class="primary" id="go">⤓ Export video</button></div>
+    <div id="prog" style="display:none;margin-top:16px"><div class="bar"><i id="pbar" style="width:0"></i></div><div class="tip" id="ptext">Starting…</div></div>
+    <div id="done"></div><div class="err" id="err"></div>
+    <p class="tip">Uses your Mac's video chip and runs at low priority, so you can keep working while it renders.</p>
+  </section>
+</main>
+<script>
+const BASE = location.pathname.replace(/\/export\/?$/, '');
+const SLUG = decodeURIComponent(BASE.slice(3));
+$('#top').innerHTML = topbar({step: 3, slug: SLUG});
+const opts = {format: 'mp4', resolution: '1080', quality: 'high', captions: true, audio: true, interchange: true};
+$$('[data-opt]').forEach(g => g.querySelectorAll('[data-v]').forEach(o => o.onclick = () => {
+  g.querySelectorAll('[data-v]').forEach(x => x.classList.remove('on')); o.classList.add('on'); opts[g.dataset.opt] = o.dataset.v; }));
+$$('[data-tog]').forEach(t => t.onclick = () => { t.classList.toggle('on'); opts[t.dataset.tog] = t.classList.contains('on'); });
+$('#reveal').onclick = () => api(BASE + '/api/reveal', {});
+(async () => {
+  const P = await api(BASE + '/api/project'), S = (await api(BASE + '/api/style')).style;
+  const rc = P.roughcut, on = rc.clips.filter(c => c.enabled);
+  const total = on.reduce((a, c) => a + c.pieces.reduce((b, p) => b + p[1] - p[0], 0), 0);
+  const first = on[0], m = P.media.find(x => x.id === first?.media) || P.media[0];
+  $('#title').textContent = P.title;
+  $('#facts').textContent = `${fmtDur(total)} · ${on.length} clips · source ${m?.height ? m.height + 'p' : ''}${m?.fps ? ' · ' + Math.round(m.fps) + ' fps' : ''}`;
+  if (first) { $('#poster').src = `${BASE}/api/thumb/${first.media}?t=${Math.floor(first.pieces[0]?.[0] || 0) + 1}`; }
+  if ((m?.height || 0) < 2000) { const k = $('[data-opt="resolution"] [data-v="2160"]'); k.classList.add('off'); k.title = 'Your footage is smaller than 4K'; }
+  const k = S.kit_data;
+  if (k && S.logo && (k.logo_light || k.logo)) { const L = $('#plogo'); L.src = `/kits/${encodeURIComponent(k.id)}/${encodeURIComponent(k.logo_light || k.logo)}`; L.style.display = ''; }
+  $('#poster').style.filter = (await api(BASE + '/api/style')).grades[S.grade_used]?.css || '';
+  $('#kitline').innerHTML = k ? `<span class="chip lav">${esc(k.name)}</span> <span class="dim" style="font-size:13px">${[S.captions && 'captions', S.titles && 'question titles', S.logo && 'logo', S.end_card && 'end card'].filter(Boolean).join(' · ')} · ${esc(S.grade_used)} grade</span>`
+    : '<span class="dim" style="font-size:13px">No brand kit. Pick one in the Brand panel of the editor.</span>';
+  if (!rc.approved) $('#err').innerHTML = '<span style="color:var(--warn)">The rough cut isn\'t approved yet. You can still export a draft.</span>';
+})();
+$('#go').onclick = async () => {
+  $('#go').disabled = true; $('#err').textContent = ''; $('#done').style.display = 'none'; $('#prog').style.display = 'block';
+  const t0 = Date.now();
+  try {
+    const {job} = await api(BASE + '/api/export', opts);
+    const poll = async () => {
+      const j = await api(BASE + '/api/job/' + job);
+      if (j.status === 'running') {
+        $('#pbar').style.width = Math.round((j.progress || 0) * 100) + '%';
+        const el = (Date.now() - t0) / 1000, eta = j.progress > 0.05 ? el / j.progress - el : null;
+        $('#ptext').textContent = `Rendering… ${Math.round((j.progress || 0) * 100)}%` + (eta ? ` · about ${fmtDur(eta)} left` : '');
+        return setTimeout(poll, 1000);
+      }
+      $('#go').disabled = false; $('#prog').style.display = 'none';
+      if (j.status === 'done') {
+        $('#done').style.display = 'block';
+        $('#done').innerHTML = `<b>✓ Exported</b> <span class="dim">${esc(j.file)}</span>${j.extra?.length ? `<div class="tip">Plus ${j.extra.map(esc).join(' and ')} for Final Cut / Resolve / Premiere.</div>` : ''}
+          <div style="margin-top:10px"><button class="primary" id="show">Show in Finder</button></div>`;
+        $('#show').onclick = () => api(BASE + '/api/reveal', {file: j.file});
+      } else $('#err').textContent = 'Export failed: ' + (j.error || 'unknown error');
+    };
+    poll();
+  } catch (e) { $('#go').disabled = false; $('#err').textContent = e.message; }
+};
+</script>
+</body>
+</html>

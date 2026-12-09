@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Brand kits · obCINE</title>
+<link rel="icon" href="/player/assets/favicon.png">
+<link rel="stylesheet" href="/player/obcine.css">
+<script src="/player/common.js"></script>
+<style>
+  body { overflow: hidden; }
+  .layout { display: grid; grid-template-columns: 250px minmax(380px, 1fr) minmax(360px, 520px); height: calc(100vh - 60px); }
+  aside { border-right: 1px solid var(--line); padding: 18px 12px; overflow: auto; }
+  aside .item { padding: 9px 12px; border-radius: 9px; cursor: pointer; display: flex; align-items: center; gap: 10px; color: var(--dim); }
+  aside .item:hover { background: rgba(255,255,255,.04); color: var(--text); }
+  aside .item.on { background: rgba(179,172,217,.14); color: var(--text); }
+  aside .dot { width: 12px; height: 12px; border-radius: 4px; flex: none; }
+  .form { overflow: auto; padding: 26px 32px 80px; }
+  .form h1 { font-size: 28px; margin-bottom: 4px; }
+  .group { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .group > h3 { font-size: 15px; font-weight: 500; margin-bottom: 2px; }
+  .group > p { margin: 0 0 6px; color: var(--dim); font-size: 13px; }
+  .colors { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  .colors label { font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .colors input[type=text] { padding: 5px 7px; font: 12px ui-monospace, monospace; }
+  .logo-slot { display: flex; align-items: center; gap: 12px; padding: 10px; border: 1px dashed var(--line2); border-radius: 10px; margin-top: 6px; }
+  .logo-slot img { height: 44px; max-width: 160px; object-fit: contain; }
+  .logo-slot.darkbg { background: #111; } .logo-slot.lightbg { background: #f2f1ee; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .preview { border-left: 1px solid var(--line); padding: 26px 26px; overflow: auto; }
+  .frame { position: relative; aspect-ratio: 16/9; border-radius: 12px; overflow: hidden; background:
+      linear-gradient(180deg, rgba(0,0,0,.0), rgba(0,0,0,.35)), radial-gradient(120% 90% at 30% 30%, #6f7a86, #2b3138 60%, #15181c); }
+  .frame .person { position: absolute; left: 50%; bottom: 0; width: 34%; height: 78%; transform: translateX(-50%);
+      background: radial-gradient(50% 32% at 50% 22%, #c9b7a6 60%, transparent 62%), radial-gradient(70% 60% at 50% 100%, #3d4652 70%, transparent 71%); }
+  .frame .logo { position: absolute; width: 14%; top: 6%; right: 4%; opacity: .85; }
+  .frame .lt { position: absolute; left: 6%; bottom: 26%; padding: 6px 12px; font-size: 13px; border-left: 4px solid; }
+  .frame .cap { position: absolute; left: 10%; right: 10%; bottom: 8%; text-align: center; }
+  .frame .cap span { padding: 3px 8px; border-radius: 4px; font-weight: 700; line-height: 1.6; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .endcard { margin-top: 14px; aspect-ratio: 16/9; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  .endcard img { height: 26%; max-width: 50%; object-fit: contain; }
+  .note { font-size: 12.5px; color: var(--dim); margin-top: 8px; }
+  .empty { padding: 60px 30px; color: var(--dim); text-align: center; }
+  .savebar { margin-top: 34px; padding: 12px 0; display: flex; gap: 10px; align-items: center; }
+</style>
+</head>
+<body>
+<div id="top"></div>
+<div class="layout">
+  <aside><div class="eyebrow" style="padding:0 12px 10px">Brand kits</div><div id="list"></div>
+    <div style="padding:10px 4px"><button id="newkit" class="primary" style="width:100%;justify-content:center">＋ New brand kit</button></div></aside>
+  <section class="form" id="form"><div class="empty">Choose a kit on the left, or make a new one.</div></section>
+  <section class="preview"><div class="eyebrow" style="margin-bottom:10px">Preview</div>
+    <div class="frame" id="pv"><div class="person"></div><img class="logo" id="pv-logo" alt=""><div class="lt" id="pv-lt">What made you choose us?</div>
+      <div class="cap" id="pv-cap"><span>Honestly, the support team <b class="hl">answered</b> within minutes.</span></div></div>
+    <div class="endcard" id="pv-end"><img id="pv-endlogo" alt=""><div id="pv-endtext"></div></div>
+    <p class="note">Captions, the question title and the logo appear like this over your footage. The end card closes the video. The colour grade shows in the editor on your real clips.</p>
+  </section>
+</div>
+<script>
+$('#top').innerHTML = topbar({right: '<a class="btn ghost" href="/">Projects</a>'});
+let kits = [], grades = {}, fonts = [], cur = null, saveT = null;
+const COLORS = [['primary','Primary'],['secondary','Secondary'],['accent','Accent'],['text','Text'],['background','Background']];
+
+async function load(select) {
+  const r = await api('/api/kits'); kits = r.kits; grades = r.grades;
+  $('#list').innerHTML = kits.map(k => `<div class="item ${cur && cur.id === k.id ? 'on' : ''}" data-id="${esc(k.id)}">
+     <span class="dot" style="background:${esc(k.colors.primary)}"></span>${esc(k.name)}</div>`).join('') ||
+     '<div class="faint" style="padding:6px 12px">None yet</div>';
+  $$('#list .item').forEach(e => e.onclick = () => open(e.dataset.id));
+  if (select) open(select);
+}
+async function newKit() { const k = await api('/api/kits', {name: 'New brand kit'}); await load(k.id); $('#k-name')?.select(); }
+$('#newkit').onclick = newKit;
+
+function open(id) {
+  cur = kits.find(k => k.id === id); if (!cur) return;
+  history.replaceState(null, '', '#' + encodeURIComponent(id));
+  $$('#list .item').forEach(e => e.classList.toggle('on', e.dataset.id === id));
+  const k = cur, url = f => `/kits/${encodeURIComponent(k.id)}/${encodeURIComponent(f)}?v=${Math.round(k.updated || 0)}`;
+  const fontSel = role => `<select data-font="${role}"><option value="">System default</option>
+      ${k.fonts[role]?.file ? `<option value="__kit" selected>${esc(k.fonts[role].family)} (in kit)</option>` : ''}
+      ${fonts.map(f => `<option value="${esc(f.file)}">${esc(f.family)}</option>`).join('')}</select>`;
+  $('#form').innerHTML = `
+    <div class="eyebrow">Brand kit</div>
+    <input type="text" id="k-name" value="${esc(k.name)}" style="font-size:24px;font-weight:300;background:transparent;border-color:transparent;padding-left:0">
+    <div class="group"><h3>Logo</h3><p>PNG or SVG with a transparent background works best. Copies are kept in the kit.</p>
+      <div class="two">
+        <div><label class="f">Main logo</label><div class="logo-slot lightbg">${k.logo ? `<img src="${url(k.logo)}">` : '<span class="faint">None</span>'}
+          <span class="spacer" style="flex:1"></span><button data-file="logo">${k.logo ? 'Replace' : 'Choose…'}</button></div></div>
+        <div><label class="f">For dark backgrounds (optional)</label><div class="logo-slot darkbg">${k.logo_light ? `<img src="${url(k.logo_light)}">` : '<span class="faint">Uses main logo</span>'}
+          <span class="spacer" style="flex:1"></span><button data-file="logo_light">${k.logo_light ? 'Replace' : 'Choose…'}</button></div></div>
+      </div>
+      <label class="f">Logo position on video</label>
+      <div class="seg" data-seg="logo_corner">${['top-left','top-right','bottom-left','bottom-right'].map(c => `<span data-v="${c}" class="${k.logo_corner === c ? 'on' : ''}">${c.replace('-', ' ')}</span>`).join('')}</div>
+    </div>
+    <div class="group"><h3>Colours</h3><p>Used for captions, titles and the end card.</p>
+      <div class="colors">${COLORS.map(([c, l]) => `<label>${l}<input type="color" data-color="${c}" value="${esc(k.colors[c])}"><input type="text" data-hex="${c}" value="${esc(k.colors[c])}"></label>`).join('')}</div></div>
+    <div class="group"><h3>Fonts</h3><p>Pick an installed font or add the font file your brand uses.</p>
+      <div class="two"><div><label class="f">Headings and titles</label>${fontSel('heading')}<button class="ghost" data-file="font_heading" style="margin-top:6px">Add font file…</button></div>
+        <div><label class="f">Captions and body text</label>${fontSel('body')}<button class="ghost" data-file="font_body" style="margin-top:6px">Add font file…</button></div></div></div>
+    <div class="group"><h3>Captions</h3>
+      <label class="f">Look</label><div class="seg" data-seg="captions.style"><span data-v="box" class="${k.captions.style === 'box' ? 'on' : ''}">Text on a box</span><span data-v="outline" class="${k.captions.style !== 'box' ? 'on' : ''}">Outlined text</span></div>
+      <label class="f">Position</label><div class="seg" data-seg="captions.position">${['bottom','middle','top'].map(v => `<span data-v="${v}" class="${k.captions.position === v ? 'on' : ''}">${v}</span>`).join('')}</div>
+      <label class="f">Size</label><input type="range" min="3.5" max="8" step="0.1" data-num="captions.size" value="${k.captions.size}">
+      <div class="trow"><span>Highlight each word as it's spoken</span><span class="toggle ${k.captions.highlight ? 'on' : ''}" data-tog="captions.highlight"></span></div>
+      <div class="trow"><span>ALL CAPS</span><span class="toggle ${k.captions.uppercase ? 'on' : ''}" data-tog="captions.uppercase"></span></div></div>
+    <div class="group"><h3>Colour grade</h3><p>The default look for footage in this brand. You can change it per project.</p>
+      <div class="seg" data-seg="grade">${Object.entries(grades).map(([g, l]) => `<span data-v="${g}" class="${k.grade === g ? 'on' : ''}">${esc(l)}</span>`).join('')}</div></div>
+    <div class="group"><h3>End card</h3>
+      <div class="trow"><span>Close each video with the logo</span><span class="toggle ${k.end_card.enabled ? 'on' : ''}" data-tog="end_card.enabled"></span></div>
+      <div class="two"><div><label class="f">Line under the logo</label><input type="text" data-str="end_card.text" value="${esc(k.end_card.text)}" placeholder="e.g. yourbrand.com"></div>
+        <div><label class="f">Seconds</label><input type="number" min="1" max="8" step="0.5" data-num="end_card.seconds" value="${k.end_card.seconds}"></div></div></div>
+    <div class="group"><h3>Brand voice</h3><p>How the brand sounds. Used when writing titles, captions and scripts for your edits.</p>
+      <label class="f">Tone in a few words</label><input type="text" data-str="voice.tone" value="${esc(k.voice.tone)}" placeholder="e.g. Warm, plain-spoken, confident, never salesy">
+      <div class="two"><div><label class="f">Words and phrases we use</label><textarea data-str="voice.do" placeholder="craft, built to last, neighbours">${esc(k.voice.do)}</textarea></div>
+        <div><label class="f">Words we avoid</label><textarea data-str="voice.dont" placeholder="cheap, synergy, disrupt">${esc(k.voice.dont)}</textarea></div></div>
+      <label class="f">A line that sounds like us</label><input type="text" data-str="voice.sample" value="${esc(k.voice.sample)}" placeholder="e.g. We build homes the way our grandparents did, with better tools."></div>
+    <div class="savebar"><span class="faint" id="saved">Changes save automatically</span><span style="flex:1"></span>
+      <button class="ghost danger" id="delkit">Delete kit</button></div>`;
+  bind(); preview();
+}
+function setPath(obj, path, val) { const ks = path.split('.'); let o = obj; ks.slice(0, -1).forEach(k => o = o[k] = o[k] || {}); o[ks.at(-1)] = val; }
+function patch(path, val) { setPath(cur, path, val); const p = {}; setPath(p, path, val); queueSave(p); preview(); }
+let pending = {};
+function queueSave(p) {
+  const merge = (a, b) => { for (const k in b) a[k] = (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k])) ? merge(a[k] || {}, b[k]) : b[k]; return a; };
+  merge(pending, p); $('#saved').textContent = 'Saving…'; clearTimeout(saveT);
+  saveT = setTimeout(async () => { const body = {id: cur.id, ...pending}; pending = {};
+    const k = await api('/api/kits', body); Object.assign(cur, k); $('#saved').textContent = 'Saved';
+    const it = $(`#list .item[data-id="${CSS.escape(cur.id)}"]`); if (it) it.innerHTML = `<span class="dot" style="background:${esc(cur.colors.primary)}"></span>${esc(cur.name)}`; }, 450);
+}
+function bind() {
+  $('#k-name').oninput = e => patch('name', e.target.value || 'Untitled kit');
+  $$('[data-color]').forEach(i => i.oninput = () => { $(`[data-hex="${i.dataset.color}"]`).value = i.value; patch('colors.' + i.dataset.color, i.value); });
+  $$('[data-hex]').forEach(i => i.onchange = () => { if (/^#[0-9a-f]{6}$/i.test(i.value)) { $(`[data-color="${i.dataset.hex}"]`).value = i.value; patch('colors.' + i.dataset.hex, i.value); } });
+  $$('[data-seg]').forEach(g => g.querySelectorAll('[data-v]').forEach(o => o.onclick = () => {
+    g.querySelectorAll('[data-v]').forEach(x => x.classList.remove('on')); o.classList.add('on'); patch(g.dataset.seg, o.dataset.v); }));
+  $$('[data-tog]').forEach(t => t.onclick = () => { t.classList.toggle('on'); patch(t.dataset.tog, t.classList.contains('on')); });
+  $$('[data-num]').forEach(i => i.oninput = () => patch(i.dataset.num, +i.value));
+  $$('[data-str]').forEach(i => i.oninput = () => patch(i.dataset.str, i.value));
+  $$('[data-font]').forEach(s => s.onchange = async () => {
+    if (s.value === '__kit') return;
+    if (!s.value) { patch('fonts.' + s.dataset.font, null); return; }
+    const k = await api(`/api/kits/${encodeURIComponent(cur.id)}/file`, {role: 'font_' + s.dataset.font, path: s.value});
+    Object.assign(cur, k); open(cur.id); });
+  $$('[data-file]').forEach(b => b.onclick = async () => {
+    b.disabled = true; const t = b.textContent; b.textContent = 'Waiting for you to pick…';
+    try { const k = await api(`/api/kits/${encodeURIComponent(cur.id)}/file`, {role: b.dataset.file});
+      if (!k.cancelled) { Object.assign(cur, k); await load(cur.id); } }
+    finally { b.disabled = false; b.textContent = t; } });
+  $('#delkit').onclick = async e => {
+    const b = e.target; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Delete? Click again'; return; }
+    await api(`/api/kits/${encodeURIComponent(cur.id)}/delete`, {}); cur = null; $('#form').innerHTML = '<div class="empty">Kit deleted.</div>'; load(); };
+}
+function preview() {
+  if (!cur) return; const k = cur, c = k.colors;
+  applyKitFonts(k);
+  const logo = k.logo_light || k.logo;
+  const src = logo ? `/kits/${encodeURIComponent(k.id)}/${encodeURIComponent(logo)}?v=${Math.round(k.updated || 0)}` : '';
+  const L = $('#pv-logo'); L.style.display = logo ? '' : 'none'; if (logo) L.src = src;
+  const pos = k.logo_corner || 'top-right'; L.style.top = pos.includes('top') ? '6%' : 'auto'; L.style.bottom = pos.includes('bottom') ? '6%' : 'auto';
+  L.style.right = pos.includes('right') ? '4%' : 'auto'; L.style.left = pos.includes('left') ? '4%' : 'auto';
+  const lt = $('#pv-lt'); lt.style.background = c.secondary + 'cc'; lt.style.borderColor = c.primary; lt.style.color = c.text; lt.style.fontFamily = kitFont(k, 'heading');
+  const cap = $('#pv-cap'), span = cap.querySelector('span');
+  cap.style.bottom = k.captions.position === 'top' ? 'auto' : k.captions.position === 'middle' ? '42%' : '8%'; cap.style.top = k.captions.position === 'top' ? '8%' : 'auto';
+  span.style.fontFamily = kitFont(k, 'body'); span.style.fontSize = (k.captions.size * 3.2) + 'px';
+  span.style.color = c.text; span.style.textTransform = k.captions.uppercase ? 'uppercase' : 'none';
+  span.style.background = k.captions.style === 'box' ? c.background + 'b0' : 'transparent';
+  span.style.webkitTextStroke = k.captions.style === 'box' ? '0' : '0.6px #000'; span.style.textShadow = k.captions.style === 'box' ? 'none' : '0 1px 3px #000';
+  span.querySelector('.hl').style.color = k.captions.highlight ? c.accent : 'inherit';
+  const end = $('#pv-end'); end.style.display = k.end_card.enabled ? 'flex' : 'none'; end.style.background = c.background;
+  const el = $('#pv-endlogo'); el.style.display = logo ? '' : 'none'; if (logo) el.src = src;
+  const et = $('#pv-endtext'); et.textContent = k.end_card.text || ''; et.style.color = c.text; et.style.fontFamily = kitFont(k, 'heading');
+}
+(async () => {
+  fonts = await api('/api/fonts').catch(() => []);
+  const h = decodeURIComponent(location.hash.slice(1));
+  await load(h && h !== 'new' ? h : null);
+  if (h === 'new') newKit(); else if (!cur && kits[0]) open(kits[0].id);
+})();
+</script>
+</body>
+</html>

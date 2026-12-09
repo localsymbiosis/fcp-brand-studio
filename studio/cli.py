@@ -8,7 +8,7 @@
   render    rough-cut preview MP4 + FCPXML + EDL
   roughcut  ingest + transcribe + parse + review, in one go
   status    stage status
-  app       open the Brand Studio home screen (projects, new-project questions)
+  app       open the obCINE home screen (projects, new-project questions)
 """
 from __future__ import annotations
 
