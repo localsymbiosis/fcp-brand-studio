@@ -11,14 +11,16 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
+from . import capture
 from . import render
 from . import styles as st_mod
 from .parse import summarize
 from .project import Project
 
 PLAYER_DIR = Path(__file__).parent / "player"
+CAPTURE_LOCK = threading.Lock()  # one recording/slideshow is added to the cut at a time
 
 
 def validate_roughcut(rc: dict) -> None:
@@ -49,6 +51,30 @@ def peaks(p: Project, mid: str, rate: int = 100) -> dict:
     pk = np.abs(x[: n * hop]).reshape(n, hop).max(axis=1)
     pk = np.sqrt(pk / (pk.max() + 1e-9))  # perceptual-ish scaling
     out = {"rate": rate, "data": (pk * 255).astype(int).tolist()}
+    p.write_json(cache, out)
+    return out
+
+
+def music_peaks(p: Project, rate: int = 50) -> dict:
+    """Waveform of the chosen music track, for the music lane."""
+    import subprocess
+    import numpy as np
+    from . import music
+    track = music.load_sound(p).get("track") or {}
+    f = music.music_dir(p) / track["file"] if track.get("file") else None
+    if not f or not f.exists():
+        return {"rate": rate, "data": [], "duration": 0}
+    cache = music.music_dir(p) / f"{f.stem}.peaks.json"
+    if cache.exists() and cache.stat().st_mtime >= f.stat().st_mtime:
+        return p.read_json(cache)
+    sr = rate * 160
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+                       capture_output=True)
+    x = np.frombuffer(r.stdout, dtype=np.int16).astype(np.float32) / 32768
+    n = len(x) // 160
+    pk = np.abs(x[: n * 160]).reshape(n, 160).max(axis=1) if n else np.zeros(0)
+    pk = np.sqrt(pk / (pk.max() + 1e-9)) if n else pk
+    out = {"rate": rate, "data": (pk * 255).astype(int).tolist(), "duration": round(len(x) / sr, 3)}
     p.write_json(cache, out)
     return out
 
@@ -180,6 +206,39 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(PLAYER_DIR / "roughcut.html")
         if path == "/export":
             return self._file(PLAYER_DIR / "export.html")
+        if path == "/studio":
+            return self._file(PLAYER_DIR / "studio.html")
+        if path == "/api/capture":
+            from . import analyze, music
+            snd = music.load_sound(p)
+            rc = p.read_json(p.roughcut_path) or {}
+            edl = render.edit_list(p, rc) if rc.get("clips") else []
+            prev = p.work / "renders" / "roughcut_preview.mp4"
+            return self._json({
+                "title": p.brief.get("title") or p.root.name,
+                "stills": capture.list_stills(p),
+                "voiceovers": snd.get("voiceovers") or [],
+                "media": [{k: m.get(k) for k in ("id", "path", "duration", "width", "height")}
+                          for m in p.read_json(p.media_index_path, []) or [] if m.get("kind") == "video"],
+                "clips": [{"id": c["id"], "media": c["media"], "text": (c.get("text") or "")[:80]}
+                          for c in rc.get("clips", []) if c.get("enabled")],
+                # a preview older than the cut is out of date: the studio makes a new one
+                "preview": int(prev.stat().st_mtime) if prev.exists() and (
+                    not p.roughcut_path.exists() or prev.stat().st_mtime >= p.roughcut_path.stat().st_mtime) else None,
+                "cut_length": edl[-1]["rec_out"] if edl else 0,
+                "cutout": bool(analyze.capabilities().get("cutout")),
+            })
+        if path.startswith("/stills/"):
+            f = capture.stills_dir(p) / Path(path[len("/stills/"):]).name
+            return self._file(f)
+        if path.startswith("/vendor/mp/"):
+            try:
+                f = capture.vendor_file(path[len("/vendor/mp/"):])
+            except OSError as e:
+                return self._json({"error": f"couldn't download background removal: {e}"}, 502)
+            if not f:
+                return self._json({"error": "not found"}, 404)
+            return self._file(f)
         if path.startswith("/player/"):
             f = (PLAYER_DIR / path[len("/player/"):]).resolve()
             if PLAYER_DIR.resolve() in f.parents:
@@ -198,6 +257,12 @@ class Handler(BaseHTTPRequestHandler):
                 "notes": p.read_json(p.work / "notes.json", []),
                 "state": p.read_json(p.state_path, {}),
             })
+        if path.startswith("/media-full/"):  # original file, for full-quality backgrounds in the studio
+            mid = path[len("/media-full/"):]
+            m = next((m for m in p.read_json(p.media_index_path, []) if m["id"] == mid), None)
+            if not m:
+                return self._json({"error": "unknown media"}, 404)
+            return self._file(p.root / m["path"])
         if path.startswith("/media/"):
             mid = path[len("/media/"):]
             m = next((m for m in p.read_json(p.media_index_path, []) if m["id"] == mid), None)
@@ -250,6 +315,12 @@ class Handler(BaseHTTPRequestHandler):
             if music.music_dir(p).resolve() in f.parents and f.exists():
                 return self._file(f)
             return self._json({"error": "not found"}, 404)
+        if path == "/api/texts":
+            from . import motion
+            return self._json({"texts": motion.load_texts(p), "presets": motion.PRESETS,
+                               "positions": motion.POSITIONS, "sizes": motion.SIZES})
+        if path == "/api/musicpeaks":
+            return self._json(music_peaks(p))
         if path == "/renders/mix.wav":
             return self._file(p.work / "renders" / "mix.wav")
         if path.startswith("/api/peaks/"):
@@ -287,7 +358,8 @@ class Handler(BaseHTTPRequestHandler):
                 t = music.fetch_track(music.Epidemic(), track, music.music_dir(p),
                                       target_s=(total + 3) if (total and fit) else None)
                 bt = music.beat_times(music.music_dir(p) / t["file"], t.get("bpm"))
-                music.save_sound(p, {"track": t, "beats": bt["beats"], "music_offset": 0.0, "music": True})
+                music.save_sound(p, {"track": t, "beats": bt["beats"], "music_offset": 0.0, "music_start": 0.0,
+                                    "music_len": None, "music": True})
                 moved = 0
                 if not fit and rc:  # the music leads: move every cut onto its beat
                     media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
@@ -326,7 +398,7 @@ class Handler(BaseHTTPRequestHandler):
             hist = p.work / "roughcut_history"
             hist.mkdir(parents=True, exist_ok=True)
             shutil.copy(p.roughcut_path, hist / f"{time.strftime('%Y%m%d-%H%M%S')}.json")
-            moved = music.snap_to_beats(rc, media, snd.get("beats") or [], snd.get("music_offset") or 0,
+            moved = music.snap_to_beats(rc, media, snd.get("beats") or [], music.beat_offset(snd),
                                         every=int(data.get("every") or snd.get("snap_every") or 1))
             p.write_json(p.roughcut_path, rc)
             return self._json({"moved": moved, "roughcut": rc, "stats": summarize(rc)})
@@ -341,7 +413,64 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"job": run_job(self.jobs, "mix", mix)})
         return self._json({"error": "not found"}, 404)
 
+    def capture_post(self, p: Project, path: str):
+        """Uploads from the record studio arrive as raw bytes, not JSON."""
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        n = int(self.headers.get("Content-Length") or 0)
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        ext = capture.UPLOAD_EXT.get(ctype) or Path(q.get("name") or "").suffix.lower() or ".bin"
+        tmp = p.work / "uploads" / f"up{int(time.time() * 1000)}{ext}"
+        try:
+            if path == "/api/capture/still":
+                capture.receive(self.rfile, n, tmp)
+                if q.get("cutout") == "1":
+                    try:
+                        return self._json(capture.cutout_still(p, tmp, q.get("name") or "Selfie"))
+                    except Exception as e:  # noqa: BLE001 - the page keeps its own cut-out
+                        return self._json({"error": f"cut-out unavailable: {e}"}, 501)
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                return self._json(capture.add_still(p, tmp, q.get("name") or f"Still{ext}"))
+            if path in ("/api/capture/take", "/api/capture/voiceover"):
+                capture.receive(self.rfile, n, tmp)
+                if path.endswith("voiceover"):
+                    def vo():
+                        return {"voiceover": capture.add_voiceover(p, tmp, float(q.get("at") or 0))}
+                    return self._json({"job": run_job(self.jobs, "vo", vo)})
+
+                def take():
+                    with CAPTURE_LOCK:
+                        f = capture.finish_take(p, tmp, q.get("name") or "Take")
+                        clip = capture.add_to_cut(p, f, after=q.get("after") or None,
+                                                  transcribe=q.get("transcribe", "1") == "1", log=lambda *_: None)
+                    return {"clip": clip["id"], "file": f.name}
+                return self._json({"job": run_job(self.jobs, "take", take)})
+            data = self._body()
+            if path == "/api/capture/slideshow":
+                def show():
+                    with CAPTURE_LOCK:
+                        f = capture.slideshow(p, data.get("stills") or [], data.get("seconds", 4),
+                                              bool(data.get("zoom", True)), data.get("aspect") or "16:9",
+                                              data.get("title") or "Slideshow")
+                        clip = capture.add_to_cut(p, f, after=data.get("after") or None, transcribe=False,
+                                                  log=lambda *_: None)
+                    return {"clip": clip["id"], "file": f.name}
+                return self._json({"job": run_job(self.jobs, "slides", show)})
+            if path == "/api/capture/voiceover/update":
+                return self._json({"voiceovers": capture.update_voiceover(p, str(data["id"]), data)})
+            if path == "/api/capture/still/delete":
+                f = capture.stills_dir(p) / Path(str(data.get("name") or "")).name
+                if f.is_file():
+                    f.unlink()
+                return self._json({"stills": capture.list_stills(p)})
+        except (ValueError, KeyError, json.JSONDecodeError) as e:
+            tmp.unlink(missing_ok=True)
+            return self._json({"error": str(e)}, 400)
+        return self._json({"error": "not found"}, 404)
+
     def project_post(self, p: Project, path: str):
+        if path.startswith("/api/capture/"):
+            return self.capture_post(p, path)
         try:
             data = self._body()
             if path == "/api/roughcut":
@@ -358,6 +487,9 @@ class Handler(BaseHTTPRequestHandler):
                 p.write_json(p.roughcut_path, data)
                 p.set_stage("rough_cut", "approved" if data.get("approved") else "awaiting_approval")
                 return self._json({"ok": True, "stats": summarize(data)})
+            if path == "/api/texts":
+                from . import motion
+                return self._json({"texts": motion.save_texts(p, data.get("texts") or [])})
             if path == "/api/approve":
                 rc = p.read_json(p.roughcut_path)
                 rc["approved"] = True
