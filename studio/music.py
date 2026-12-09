@@ -395,7 +395,14 @@ DEFAULT_SOUND = {
     "voiceovers": [],       # [{id, file (work/voiceover), at (timeline s), dur, db}] recorded in the studio
     "fit": "cut_to_music",  # cut_to_music: the song plays whole and cuts land on its beat; fit_music: song edited to the cut
     "snap_every": 1,        # cut on every beat (1), every 2 beats or every bar (4)
-    "transitions": "cut",   # cut | dip (short dip to black on the beat at camera changes)
+    "transitions": "auto",  # auto | cut | dissolve | dip | flash | whip | zoom | blur | slide (see edit.TRANSITIONS)
+    "transition_s": None,   # length of each transition (None: the editing style's own)
+    "motion": "auto",       # camera motion: auto | off | subtle | dynamic (punch-ins on jump cuts, slow push-ins)
+    "edit_style": "auto",   # auto (from the brief) | calm | balanced | dynamic
+    "highlights": [],       # lines unmuted from the transcript: [{id, media, s, e, text}] (source time)
+    "shot_beats": 4,        # beat edit: how many beats each shot lasts (1, 2, 4 or 8)
+    "smooth_audio": True,   # J and L cuts at clip changes (crossfades at every cut are always on)
+    "finish": "clean",      # finishing look: clean | film | vignette | glow (edit.FINISHES)
     "whoosh": False,        # a soft whoosh at each new question
     "whoosh_file": None,
     "mix": {},              # channel strips: voice / music / sfx / master (see MIX_DEFAULT)
@@ -476,6 +483,9 @@ def save_sound(project: Project, data: dict) -> dict:
     for k in DEFAULT_SOUND:
         if k in data:
             s[k] = data[k]
+    if "highlights" in data:
+        from .beatcut import clean_highlights
+        s["highlights"] = clean_highlights(data["highlights"])
     project.write_json(sound_path(project), s)
     return s
 
@@ -549,6 +559,77 @@ def beat_offset(sound: dict) -> float:
     return float(sound.get("music_offset") or 0) - float(sound.get("music_start") or 0)
 
 
+XFADE = 0.03  # seconds of overlap each side of a cut in the dialogue
+
+
+def _read_pcm(path: Path) -> np.ndarray:
+    import wave
+    with wave.open(str(path), "rb") as f:
+        x = np.frombuffer(f.readframes(f.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+        return x.reshape(-1, f.getnchannels())
+
+
+def _wav_np(path: Path) -> tuple[np.ndarray, int]:
+    import wave
+    with wave.open(str(path), "rb") as f:
+        sr = f.getframerate()
+    x = _read_pcm(path)
+    if x.shape[1] == 1:
+        x = np.repeat(x, 2, axis=1)
+    return x[:, :2], sr
+
+
+def assemble_dialogue(plan: list[dict], parts: list, out: Path, sr: int, total: float) -> Path:
+    """Lay each piece's audio on the timeline, crossfading every cut: equal
+    power between different moments, equal gain where the source simply
+    continues (so there is no bump)."""
+    import wave
+    n = int(round(total * sr)) + 1
+    buf = np.zeros((n, 2), np.float32)
+    for i, (p, (path, pre, src, post)) in enumerate(zip(plan, parts)):
+        if src is None or (not isinstance(path, np.ndarray) and not Path(path).exists()):
+            continue
+        x = path if isinstance(path, np.ndarray) else _read_pcm(path)
+        if x.shape[1] == 1:
+            x = np.repeat(x, 2, axis=1)
+        at = int(round((p["rec_in"] - pre) * sr))
+        prev_ok = i > 0 and parts[i - 1][2] is not None
+        next_ok = i + 1 < len(plan) and parts[i + 1][2] is not None
+        contin_in = prev_ok and plan[i - 1]["media"]["id"] == p["media"]["id"] and abs(plan[i - 1]["out"] - p["in"]) < 0.01
+        contin_out = next_ok and plan[i + 1]["media"]["id"] == p["media"]["id"] and abs(plan[i + 1]["in"] - p["out"]) < 0.01
+        g = np.ones(len(x), np.float32)
+        h_in, h_out, short = int(round(pre * sr)), int(round(post * sr)), int(0.006 * sr)
+        x_in, x_out = min(h_in, int(round(XFADE * sr))), min(h_out, int(round(XFADE * sr)))
+
+        def ramp(k, contin):
+            r = np.linspace(0, 1, max(1, k), dtype=np.float32)
+            return r if contin else np.sin(r * np.pi / 2)
+        if prev_ok and h_in:
+            k = min(h_in + x_in, len(x) // 2)  # J-cut: most of a long lead sits before the cut
+            g[:k] = ramp(k, contin_in)
+        else:  # nothing before: silent handle, then a short fade in
+            g[:h_in] = 0
+            g[h_in:h_in + short] = ramp(short, False)[:len(g[h_in:h_in + short])]
+        if next_ok:
+            k = min(h_out + x_out, len(x) // 2)  # L-cut: a long tail fades out after the cut
+            g[len(x) - k:] *= ramp(k, contin_out)[::-1]
+        else:
+            g[max(0, len(x) - h_out):] = 0
+            e = max(0, len(x) - h_out)
+            g[max(0, e - short):e] *= ramp(short, False)[::-1][-(e - max(0, e - short)):] if e else 1
+        x = x * g[:, None]
+        a, b = max(0, at), min(n, at + len(x))
+        if b > a:
+            buf[a:b] += x[a - at:b - at]
+    pcm = (np.clip(buf, -1, 1) * 32767).astype(np.int16)
+    with wave.open(str(out), "wb") as f:
+        f.setnchannels(2)
+        f.setsampwidth(2)
+        f.setframerate(sr)
+        f.writeframes(pcm.tobytes())
+    return out
+
+
 def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Path, tail: float = 0.0,
               final: bool = True, log=print) -> Path:
     """The edit's whole soundtrack as one WAV: dialogue (original, voice-only
@@ -560,7 +641,24 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
     sr = 48000 if final else 24000
     plan = plan_audio(project, edl, rc, sound)
     total = edl[-1]["rec_out"] if edl else 0.0
-    fade = 0.02
+    # highlights: lines picked in the transcript play even where the clip is muted
+    from .beatcut import clean_highlights, highlight_spans
+    hls = clean_highlights(sound.get("highlights"))
+    if hls:
+        ex = []
+        for p in plan:
+            if p["mode"] != "mute":
+                ex.append(p)
+                continue
+            for a, b in highlight_spans(hls, p["media"]["id"], p["in"], p["out"]):
+                ex.append({**p, "in": a, "out": b, "rec_in": p["rec_in"] + a - p["in"],
+                           "rec_out": p["rec_in"] + b - p["in"], "mode": "original", "clip": p["clip"] + "#hl"})
+        plan = ex
+    xf = XFADE
+    wav_cache: dict = {}
+    from . import edit
+    smooth = sound.get("smooth_audio", True) is not False
+    words_by_media: dict = {}
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
         parts = []
@@ -583,23 +681,50 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
                     start = p["in"] - sync["offset"]
                 elif m.get("has_audio", True):
                     src = project.root / (m["path"] if final or not m.get("wav") else m["wav"])
+            # a few ms of handle either side, so neighbouring pieces crossfade
+            # instead of butting together (no clicks, no gaps, no "chop")
+            pre, post = min(xf, max(0.0, start)), xf
             if src is None:
-                cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"anullsrc=r={sr}:cl=stereo",
-                       "-t", f"{dur:.3f}", str(part)]
-            else:
-                cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-t", f"{dur:.3f}",
-                       "-i", str(src), "-vn", "-af",
-                       f"afade=t=in:d={fade},afade=t=out:st={max(0, dur - fade):.3f}:d={fade},"
-                       f"aresample={sr},apad=whole_dur={dur:.3f}",
-                       "-ac", "2", "-ar", str(sr), "-t", f"{dur:.3f}", str(part)]
+                parts.append((part, 0.0, None, 0.0))
+                continue
+            # J and L cuts where the clip changes: the next line's sound leads in a
+            # touch early and the room sound of the last one runs on under the new
+            # shot, never reaching into a word the edit removed
+            if smooth:
+                if m["id"] not in words_by_media:
+                    words_by_media[m["id"]] = (project.read_json(project.transcript_path(m["id"])) or {}).get("words") or []
+                room = edit.word_room(words_by_media[m["id"]], p["in"], p["out"])
+                if i and plan[i - 1]["clip"] != p["clip"]:
+                    pre = max(pre, min(edit.J_LEAD, room[0], max(0.0, start)))
+                if i + 1 < len(plan) and plan[i + 1]["clip"] != p["clip"]:
+                    post = max(post, min(edit.L_TAIL, room[1]))
+            span = dur + pre + post
+            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0.0, start - pre):.3f}", "-t", f"{span:.3f}",
+                   "-i", str(src), "-vn", "-af", f"aresample={sr},apad=whole_dur={span:.3f}",
+                   "-ac", "2", "-ar", str(sr), "-t", f"{span:.3f}", "-c:a", "pcm_s16le", str(part)]
+            if not final and str(src).endswith(".wav"):
+                # preview: slice the small proxy WAV in memory instead of one ffmpeg per piece
+                if src not in wav_cache:
+                    wav_cache[src] = _wav_np(src)
+                y, wsr = wav_cache[src]
+                i0, i1 = int(max(0.0, start - pre) * wsr), int((max(0.0, start - pre) + span) * wsr)
+                seg = y[i0:i1]
+                n_out = int(round(span * sr))
+                if len(seg) < 2:
+                    seg = np.zeros((n_out, 2), np.float32)
+                else:
+                    xs = np.linspace(0, len(seg) - 1, min(n_out, int(round(len(seg) * sr / wsr))))
+                    seg = np.stack([np.interp(xs, np.arange(len(seg)), seg[:, c]) for c in range(2)], 1).astype(np.float32)
+                    if len(seg) < n_out:
+                        seg = np.vstack([seg, np.zeros((n_out - len(seg), 2), np.float32)])
+                parts.append((seg, pre, src, post))
+                continue
             r = subprocess.run(low_priority(cmd), capture_output=True, text=True)
             if r.returncode != 0:
                 raise RuntimeError(r.stderr[-1500:])
-            parts.append(part)
-        (tdp / "list.txt").write_text("".join(f"file '{x.name}'\n" for x in parts))
+            parts.append((part, pre, src, post))
         dlg = tdp / "dialogue.wav"
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt",
-                        "-c", "pcm_s16le", str(dlg)], check=True, capture_output=True, cwd=td)
+        assemble_dialogue(plan, parts, dlg, sr, total)
         length = total + tail
         if sound.get("voiceovers"):
             from .capture import mix_voiceovers

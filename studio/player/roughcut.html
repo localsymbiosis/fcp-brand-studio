@@ -37,6 +37,12 @@
   .track.on { border-color: rgba(179,172,217,.6); }
   .seg3 { display: flex; gap: 3px; } .seg3 button { padding: 2px 8px; font-size: 11px; } .seg3 button.on { border-color: var(--lav); color: var(--text); background: rgba(179,172,217,.13); }
   .seg3 button:disabled { opacity: .35; }
+  #v { transform-origin: 50% 42%; will-change: transform; }
+  #ov-fin { position: absolute; inset: 0; pointer-events: none; }
+  #ov-fin.film { background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.45)); }
+  #ov-fin.vignette { background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.55)); }
+  .stage.glow #v { filter: brightness(1.04) saturate(1.05) contrast(.97); }
+  #ov-trans { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #000; }
   .crow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
   .crow span.n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ideas { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; } .ideas .chip { cursor: pointer; }
@@ -88,6 +94,18 @@
   .presets button.on, .posgrid button.on { border-color: var(--lav); color: var(--text); background: rgba(179,172,217,.13); }
   .posgrid { display: grid; grid-template-columns: repeat(3, 30px); gap: 3px; }
   .posgrid button { padding: 2px 0; font-size: 12px; }
+  .stp { display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; font-size: 14px; }
+  .stp:first-child { margin-top: 0; }
+  .stp .num { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; background: var(--lav); color: var(--lav-ink); font-weight: 600; }
+  details.adv { margin: 10px 0; border-top: 1px solid var(--line); padding-top: 8px; }
+  details.adv summary { cursor: pointer; color: var(--dim); font-size: 12.5px; list-style: none; }
+  details.adv summary::before { content: "▸ "; } details.adv[open] summary::before { content: "▾ "; }
+  .lines { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); border-radius: 9px; padding: 4px 8px; }
+  .lfile { font-size: 11px; color: var(--faint); margin: 8px 0 2px; text-transform: uppercase; letter-spacing: 1px; }
+  .line { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; font-size: 12.5px; border-bottom: 1px solid var(--line); }
+  .line .lt { flex: 1; color: var(--dim); } .line.on .lt { color: var(--text); }
+  .line.on { background: linear-gradient(90deg, rgba(179,172,217,.10), transparent); }
+  .line button.sm { padding: 1px 7px; font-size: 11px; }
   .nrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
   .nrow label { font-size: 11.5px; color: var(--dim); display: flex; flex-direction: column; gap: 3px; }
   .nrow input { padding: 5px 8px; }
@@ -131,13 +149,14 @@
     <button data-panel="transcript" class="on"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h10"/></svg>Transcript</button>
     <button data-panel="brand"><svg viewBox="0 0 24 24"><path d="M12 3l8 5v8l-8 5-8-5V8z"/><path d="M10 9l5 3-5 3z"/></svg>Brand</button>
     <button data-panel="color"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor" stroke="none" opacity=".35"/><circle cx="12" cy="12" r="2.5"/></svg>Color</button>
+    <button data-panel="motion"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="11" height="12" rx="1.5"/><path d="M17 8l4-2v12l-4-2"/></svg>Motion</button>
     <button data-panel="titles"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg>Titles</button>
     <button data-panel="sound"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Sound</button>
     <button data-panel="notes"><svg viewBox="0 0 24 24"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4"/></svg>Notes</button>
   </nav>
   <section class="center">
     <div class="viewer" id="viewer">
-      <div class="stage" id="stage"><video id="v" playsinline preload="auto"></video><img class="ov-logo" id="ov-logo" alt=""><div class="ov-title" id="ov-title"></div><div class="ov-cap" id="ov-cap"></div><div id="ov-motion"></div></div>
+      <div class="stage" id="stage"><video id="v" playsinline preload="auto"></video><img class="ov-logo" id="ov-logo" alt=""><div class="ov-title" id="ov-title"></div><div class="ov-cap" id="ov-cap"></div><div id="ov-motion"></div><div id="ov-fin"></div><div id="ov-trans"></div></div>
     </div>
     <div class="transport">
       <button class="play primary" id="play" title="Play / pause (space)">▶</button>
@@ -196,6 +215,9 @@ async function load() {
     try { peaks[id] = await api(BASE + '/api/peaks/' + id); } catch { } }));
   await loadStyle();
   try { SND = await api(BASE + '/api/sound'); } catch { SND = null; }
+  editPlan(); finishLook();
+  // the music plays in the preview whenever there is a song or something is muted
+  if (SND?.sound?.track || (SND?.sound?.highlights || []).length || SND?.sound?.default_audio === 'mute') setMix(true);
   try { const r = await api(BASE + '/api/texts'); TX = r.texts; TXP = r.presets; } catch { }
   loadMusicPeaks();
   const fm = (SND?.formats || []).filter(f => ARS[f] && f !== '16:9');
@@ -222,7 +244,7 @@ function rebuild() {
   $('#approve').textContent = rc.approved ? '✓ Approved' : 'Approve rough cut';
   $('#approve').style.color = rc.approved ? 'var(--ok)' : '';
   $('#tlspace').style.width = (Math.ceil(total * scale) + 60) + 'px';
-  sizeTL(); dirty = true;
+  editPlan(); sizeTL(); dirty = true;
 }
 function change(fn) {
   undo.push(JSON.stringify(rc.clips)); if (undo.length > 200) undo.shift();
@@ -316,7 +338,7 @@ async function tick() {
     lastTick = t; dirty = false;
     TC.textContent = fmt(t) + ' / ' + fmt(total);
     SCRUB.style.width = (total ? t / total * 100 : 0) + '%';
-    highlight(); overlays(t); draw(); frameVideo(); syncMix(t);
+    highlight(); overlays(t); draw(); frameVideo(); camera(t); syncMix(t);
   }
   requestAnimationFrame(tick);
 }
@@ -338,7 +360,8 @@ function applyColor() {
   ['ccr', 'ccg', 'ccb'].forEach((id, i) => { const f = document.getElementById(id);
     f.setAttribute('amplitude', p[i].A); f.setAttribute('exponent', p[i].E); f.setAttribute('offset', p[i].O); });
   document.getElementById('ccs').setAttribute('values', c.saturation ?? 1);
-  v.style.filter = bypass ? 'none' : ((GRADES[STYLE?.grade_used]?.css || '') + ' url(#cc)').trim();
+  baseFilter = bypass ? 'none' : ((GRADES[STYLE?.grade_used]?.css || '') + ' url(#cc)').trim(); camBlur = '';
+  v.style.filter = baseFilter;
 }
 function applyLook() {
   const k = STYLE?.kit_data;
@@ -362,6 +385,90 @@ function applyLook() {
   C.dataset.box = cap.style === 'box' ? 1 : ''; C.dataset.upper = cap.uppercase ? 1 : ''; C.dataset.hl = cap.highlight ? 1 : '';
   C._c = c; lastCap = null; dirty = true;
 }
+function renderMotion() {
+  $('#ph').innerHTML = `<h2>Motion</h2><p class="help">How your cut joins up: pacing, transitions, camera moves and the finishing look. The preview plays them live; the export builds them in.</p>`;
+  const S = SND?.sound || {}, box = $('#pb');
+  if (!SND) { box.innerHTML = '<p class="faint">Motion settings are unavailable.</p>'; return; }
+  const F = SND.finishes || {}, fin = S.finish || 'clean';
+  box.innerHTML = `<label class="f">Editing style</label>
+    ${(() => { const L = SND?.look || {}, es = S.edit_style && S.edit_style !== 'auto' ? S.edit_style : 'auto';
+      const trs = SND?.transition_labels || {}, ml = SND?.motion_labels || {}, cur = S.transitions || 'auto';
+      return `<div class="trow"><span>Pacing</span><span class="seg3" id="estyle">${[['auto', 'Auto · ' + ((SND?.styles || {})[SND?.auto_style] || '')], ...Object.entries(SND?.styles || {})].map(([k, l]) =>
+        `<button data-v="${k}" class="${es === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</span></div>
+    <div class="trow"><span>Between shots</span><select id="trans" style="width:auto;padding:4px 30px 4px 8px;font-size:12px">${Object.entries(trs).map(([k, l]) =>
+        `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(l)}${k === 'auto' ? ' · ' + esc(trs[L.transition] || '') : ''}</option>`).join('')}</select></div>
+    ${L.transition !== 'cut' ? `<div class="sl">Length<input type="range" min="0.15" max="1.5" step="0.05" value="${L.dur || 0.4}" id="tlen"><b>${(+L.dur || 0.4).toFixed(2)} s</b></div>` : ''}
+    <div class="trow"><span>Camera motion</span><span class="seg3" id="cmotion">${Object.entries(ml).map(([k, l]) =>
+        `<button data-v="${k}" class="${(S.motion || 'auto') === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</span></div>
+    <p class="help">Transitions play where the camera or the topic changes. Jump cuts inside an answer get a punch-in instead, which hides the cut${L.push ? ', and longer shots drift slowly in' : ''}. The preview shows the motion live and sketches the transitions; the export renders them in full.</p>`; })()}
+    <label class="f" style="margin-top:20px">Sound at the cuts</label>
+    <div class="trow"><span title="Every cut crossfades. With this on, the next line also leads in a touch early (J-cut) and the room sound runs on under the new shot (L-cut)">J and L cuts at clip changes</span><span class="toggle ${S.smooth_audio !== false ? 'on' : ''}" id="smaudio"></span></div>
+    <label class="f" style="margin-top:20px">Finish</label>
+    <div class="seg3" id="finish">${Object.entries(F).map(([k, l]) => `<button data-v="${k}" class="${fin === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
+    <p class="help" style="margin-top:12px">Clip picks already skip false starts, repeated lines and half-finished sentences. Re-make the rough cut from Home to re-pick with these rules.</p>`;
+  const relook = async p => { await saveSound(p); await reloadSound(); editPlan(); finishLook(); dirty = true; renderMotion(); };
+  $('#trans').onchange = e => relook({transitions: e.target.value});
+  $$('#estyle button').forEach(b => b.onclick = () => relook({edit_style: b.dataset.v}));
+  $$('#cmotion button').forEach(b => b.onclick = () => relook({motion: b.dataset.v}));
+  const tl = $('#tlen'); if (tl) { tl.oninput = () => tl.nextElementSibling.textContent = (+tl.value).toFixed(2) + ' s';
+    tl.onchange = () => relook({transition_s: +tl.value}); }
+  $('#smaudio').onclick = () => relook({smooth_audio: S.smooth_audio === false});
+  $$('#finish button').forEach(b => b.onclick = () => relook({finish: b.dataset.v}));
+}
+function finishLook() {
+  const f = SND?.sound?.finish || 'clean';
+  $('#stage').classList.toggle('glow', f === 'glow');
+  $('#ov-fin').className = f === 'film' || f === 'vignette' ? f : '';
+}
+// --- camera motion & transitions (mirrors studio/edit.py plan) ---------------
+let PLAN = [];
+function editPlan() {
+  const L = SND?.look; PLAN = []; if (!L) return;
+  let zoom = 1;
+  seq.forEach((s, i) => {
+    const c = rc.clips[s.ci] || {}, d = s.out - s.in; let kind = 'start';
+    if (i) { const q = seq[i - 1], pc = rc.clips[q.ci] || {};
+      if ((c.question_id || null) !== (pc.question_id || null) && c.kind === 'answer') kind = 'section';
+      else if (q.media !== s.media) kind = 'camera';
+      else kind = q.ci === s.ci ? 'jump' : 'clip';
+      if ((kind === 'jump' || kind === 'clip') && Math.abs(s.in - q.out) < 0.08) kind = 'continuous';
+      else if (kind === 'clip' && !c.question_id && Math.abs(s.in - q.out) > 20) kind = 'section'; }
+    if (c.kind === 'beat' || c.kind === 'highlight') kind = 'beat';
+    let trans = null, tdur = 0;
+    if ((kind === 'section' || kind === 'camera') && L.xfade) {
+      const pl = seq[i - 1].out - seq[i - 1].in; tdur = Math.min(L.dur, d * 0.45, Math.max(0.1, pl * 0.6));
+      if (tdur >= 0.1) trans = L.transition; else tdur = 0; }
+    if (kind === 'start' || kind === 'section' || kind === 'camera' || kind === 'beat') zoom = 1;
+    else if ((kind === 'jump' || kind === 'clip') && L.punch > 1.001) zoom = zoom === 1 ? L.punch : 1;
+    PLAN.push({zoom, push: d >= 2 ? L.push : 0, trans, tdur});
+  });
+}
+const TR = $('#ov-trans');
+let camBlur = '', baseFilter = '';
+function camera(t) {
+  const pl = PLAN[cur], s = seq[cur];
+  let z = 1, op = 0, blur = 0, dx = 0;
+  if (pl && s && !bypass) {
+    const d = s.out - s.in, k = Math.max(0, Math.min(1, (t - s.rec) / Math.max(0.01, d)));
+    z = pl.zoom * (1 + pl.push * k);
+    // a transition straddles the cut: the end of one piece and the start of the next
+    const nx = PLAN[cur + 1], into = pl.trans ? (t - s.rec) / pl.tdur : 9, out = nx?.trans ? (s.rec + d - t) / nx.tdur : 9;
+    const tr = into < 1 ? pl.trans : out < 1 ? nx.trans : null, f = tr ? Math.max(0, 1 - Math.min(into, out)) : 0;
+    if (tr === 'flash') { TR.style.background = '#fff'; op = f * 0.9; }
+    else if (tr === 'dip') { TR.style.background = '#000'; op = f; }
+    else if (tr === 'whip' || tr === 'slide') { blur = 10 * f; dx = (into < 1 ? 1 : -1) * 6 * f; }
+    else if (tr === 'zoom') { z *= 1 + 0.25 * f; blur = 3 * f; }
+    else if (tr === 'blur') blur = 12 * f;
+    else if (tr) { TR.style.background = '#000'; op = f * 0.45; }  // dissolve: a soft dip stands in for the blend
+  }
+  v.style.transform = (z > 1.0005 || dx) ? `translateX(${dx}%) scale(${z.toFixed(4)})` : '';
+  const nb = blur > 0.2 ? ` blur(${blur.toFixed(1)}px)` : '';
+  // rebuild from the stored grade every time: the browser rewrites filter strings,
+  // so removing the blur by text replacement could leave the picture stuck blurry
+  if (nb !== camBlur) { v.style.filter = baseFilter === 'none' ? (nb.trim() || 'none') : (baseFilter + nb).trim(); camBlur = nb; }
+  TR.style.opacity = op.toFixed(3);
+}
+
 let lastCap = null, lastTitle = null;
 function overlays(t) {
   const C = $('#ov-cap');
@@ -392,6 +499,7 @@ function showPanel(name) {
   } else if (name === 'brand') renderBrand();
   else if (name === 'sound') renderSound();
   else if (name === 'titles') renderTitles();
+  else if (name === 'motion') renderMotion();
   else if (name === 'color') renderColor();
   else renderNotes();
 }
@@ -566,7 +674,7 @@ function trackRow(t, on) {
     ${on ? '<span class="chip lav">in use</span>' : `<button data-use="${esc(t.id)}">Use</button>`}</div>`;
 }
 function renderSound() {
-  $('#ph').innerHTML = `<h2>Sound</h2><p class="help">Music and sound effects from Epidemic Sound, timed to your cut. Your clips' own audio can stay, keep only the voices, or be muted.</p>`;
+  $('#ph').innerHTML = `<h2>Music &amp; sound</h2><p class="help">Three steps: pick a song, cut the video to its beat, then choose which lines people can hear over it.</p>`;
   const S = SND?.sound || {}, box = $('#pb');
   if (!SND) { box.innerHTML = '<p class="faint">Sound settings are unavailable.</p>'; return; }
   if (!SND.epidemic) {
@@ -582,57 +690,76 @@ function renderSound() {
       catch (e) { $('#esmsg').textContent = e.message || 'That key did not work.'; } };
     return;
   }
-  const t = S.track, voiceOK = !!SND.caps?.isolate;
-  const clips = rc.clips.filter(c => c.enabled);
+  const t = S.track, voiceOK = !!SND.caps?.isolate, sb = S.shot_beats || 4, HL = S.highlights || [];
+  const clips = rc.clips.filter(c => c.enabled && c.kind !== 'beat');
+  const da = S.default_audio || 'auto';
+  const sec = Math.max(0.1, 60 / (+t?.bpm || 120));
   box.innerHTML = `
-    <label class="f">Music</label>
-    ${t ? trackRow(t, true) : '<p class="faint">No music yet.</p>'}
-    ${t ? (() => { const m = musicSpan(); return `<p class="help">Drag the music bar on the timeline to move it. Drag either end to trim it or change its length.</p>
+    <div class="stp"><span class="num">1</span><b>Song</b></div>
+    ${t ? trackRow(t, true) : '<p class="faint" style="margin:4px 0 8px">No song yet. Search below and press Use.</p>'}
+    <div style="display:flex;gap:6px;margin:8px 0 4px"><input id="mq" type="text" value="${esc(S.query || SND.query || '')}" placeholder="Describe the music (e.g. warm acoustic, upbeat)"><button id="mgo">Search</button></div>
+    <div id="mres">${(S.suggestions || []).filter(x => !t || x.id !== t.id).map(x => trackRow(x, false)).join('')}</div>
+    ${t ? `<div class="sl">Music volume<input type="range" min="-30" max="0" step="1" value="${S.music_db ?? -14}" id="mdb"><b>${S.music_db ?? -14} dB</b></div>
+    <div class="sl" title="How much quieter the music gets while someone you unmuted is speaking">Dip under voices<input type="range" min="-24" max="0" step="1" value="${S.duck_db}" id="ddb"><b>${S.duck_db} dB</b></div>
+    <div class="trow"><span>Play the music in this preview</span><span class="toggle ${mixOn ? 'on' : ''}" id="mixon"></span></div>
+    <span class="help" id="mixmsg">${mixState === 'ready' ? '' : esc(mixState)}</span>
+    <details class="adv"><summary>Song position and fades</summary>
+    ${(() => { const m = musicSpan(); return `<p class="help">You can also drag the music bar on the timeline, or drag its ends.</p>
     <div class="nrow"><label>Starts in the edit at (s)<input type="number" step="0.1" min="0" id="m-start" value="${m.start.toFixed(1)}"></label>
       <label>Song starts from (s)<input type="number" step="0.1" min="0" id="m-off" value="${m.off.toFixed(1)}"></label>
       <label>Length (s)<input type="number" step="0.1" min="0.5" id="m-len" value="${m.len.toFixed(1)}"></label>
       <label>&nbsp;<button id="m-full" title="Run the music to the end of the edit">Fill to the end</button></label></div>
     <div class="sl">Fade in<input type="range" min="0" max="6" step="0.1" value="${S.music_fade_in || 0}" id="m-fi"><b>${(+S.music_fade_in || 0).toFixed(1)} s</b></div>
-    <div class="sl">Fade out<input type="range" min="0" max="8" step="0.1" value="${S.music_fade_out ?? 2.5}" id="m-fo"><b>${(+(S.music_fade_out ?? 2.5)).toFixed(1)} s</b></div>`; })() : ''}
-    <div class="trow"><span>Fit</span><span class="seg3" id="fit"><button data-v="cut_to_music" class="${S.fit !== 'fit_music' ? 'on' : ''}" title="The song plays as written; your cuts move onto its beat">Cut to the music</button><button data-v="fit_music" class="${S.fit === 'fit_music' ? 'on' : ''}" title="Epidemic Sound edits the song to your cut's length">Fit music to cut</button></span></div>
-    <div class="trow"><span>Cut on</span><span class="seg3" id="every">${[[1, 'Every beat'], [2, 'Every 2 beats'], [4, 'Every bar']].map(([n, l]) => `<button data-v="${n}" class="${(S.snap_every || 1) == n ? 'on' : ''}">${l}</button>`).join('')}</span></div>
-    <div class="trow"><span>Hear the mix while playing</span><span class="toggle ${mixOn ? 'on' : ''}" id="mixon"></span></div>
-    <span class="help" id="mixmsg">${mixState}</span>
-    ${t ? `<div class="sl">Under speech<input type="range" min="-24" max="0" step="1" value="${S.duck_db}" id="ddb"><b>${S.duck_db} dB</b></div>
-    <button id="snap" title="Trims or extends each clip so every cut lands on the music, without clipping words">♩ Cut to the beat now</button>` : ''}
-    <div style="display:flex;gap:6px;margin:14px 0 4px"><input id="mq" type="text" value="${esc(S.query || SND.query || '')}" placeholder="Describe the music"><button id="mgo">Search</button></div>
-    <div id="mres">${(S.suggestions || []).filter(x => !t || x.id !== t.id).map(x => trackRow(x, false)).join('')}</div>
+    <div class="sl">Fade out<input type="range" min="0" max="8" step="0.1" value="${S.music_fade_out ?? 2.5}" id="m-fo"><b>${(+(S.music_fade_out ?? 2.5)).toFixed(1)} s</b></div>`; })()}
+    </details>` : ''}
 
-    <label class="f" style="margin-top:20px">Transitions</label>
-    <div class="trow"><span>Between shots</span><span class="seg3" id="trans"><button data-v="cut" class="${S.transitions !== 'dip' ? 'on' : ''}">Hard cut</button><button data-v="dip" class="${S.transitions === 'dip' ? 'on' : ''}">Quick dip</button></span></div>
-    <div class="trow"><span>Whoosh at each new question</span><span class="toggle ${S.whoosh ? 'on' : ''}" id="whoosh"></span></div>
+    <div class="stp"><span class="num">2</span><b>Cut to the beat</b></div>
+    ${t ? `<p class="help">Every shot lasts the same number of beats and every cut lands on the music. Shots come from all your footage, start to finish.</p>
+    <div class="trow"><span>Each shot lasts</span><span class="seg3" id="sbeats">${[[1, '1 beat'], [2, '2 beats'], [4, '1 bar'], [8, '2 bars']].map(([n, l]) =>
+      `<button data-v="${n}" class="${sb == n ? 'on' : ''}" title="${(n * sec).toFixed(1)} s at this song's tempo">${l}</button>`).join('')}</span></div>
+    <p class="help" style="margin-top:-2px">About ${(sb * sec).toFixed(1)} s a shot at ${Math.round(+t.bpm || 120)} BPM.</p>
+    <button class="primary" id="beatgo" style="width:100%;margin:4px 0">${SND.beat_edit ? '↻ Re-make the beat edit' : '♩ Make the beat edit'}</button>
+    ${SND.has_talk ? `<button class="ghost" id="talkback" style="width:100%">Back to the talking edit</button>` : ''}
+    ${!SND.beat_edit ? `<p class="help" style="margin-top:8px">Or keep your clips as they are and <a href="#" id="snap">move each cut to the nearest beat</a>.</p>` : ''}`
+    : '<p class="faint">Pick a song first.</p>'}
 
-    <label class="f" style="margin-top:20px">Clip audio</label>
-    <div class="trow"><span>Whole edit</span><span class="seg3" id="dflt">${[['auto', 'Auto'], ['original', 'Keep'], ['voice', 'Voice only'], ['mute', 'Mute all']].map(([k, l]) =>
-      `<button data-v="${k}" class="${(S.default_audio || 'auto') === k ? 'on' : ''}" ${k === 'voice' && !voiceOK ? 'disabled' : ''}>${l}</button>`).join('')}</span></div>
-    <p class="help">Auto keeps people talking and mutes shots with no speech${voiceOK ? '. Voice only removes the old music under someone talking.' : '.'} Mute all leaves just the music and effects. Override single clips below.</p>
-    ${clips.map(c => { const m = (S.clip_audio || {})[c.id] || ''; const auto = SND.modes?.[c.id] || 'original';
+    <div class="stp"><span class="num">3</span><b>What people hear</b></div>
+    <div class="seg3" id="dflt" style="margin-bottom:6px">${[['mute', 'Music only'], ['auto', 'Music + speech'], ['original', 'All original sound']].map(([k, l]) =>
+      `<button data-v="${k}" class="${da === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <p class="help">${da === 'mute' ? 'Your footage is silent except the lines you unmute below. The music dips under them.' :
+      da === 'auto' ? 'People talking stay audible, shots without speech are muted.' : 'Every clip keeps its own sound under the music.'}</p>
+    <label class="f" style="margin-top:10px">Lines to unmute <span class="faint">(${HL.length})</span></label>
+    <p class="help">Tick the lines that should be heard. They're placed through the beat edit, each starting on a beat.</p>
+    <input id="lq" type="text" placeholder="Find a line…" style="margin:4px 0 6px">
+    <div id="lines" class="lines"><p class="faint">Loading the transcript…</p></div>
+
+    <details class="adv"><summary>Per-clip sound</summary>
+    ${clips.length ? clips.map(c => { const m = (S.clip_audio || {})[c.id] || ''; const auto = SND.modes?.[c.id] || 'original';
       const name = (c.words.find(w => !w.filler)?.w ? c.words.filter(w => !w.filler).slice(0, 6).map(w => w.w).join(' ') + '…' : (media[c.media]?.path || '').split('/').pop());
       return `<div class="crow"><span class="n" title="${esc(name)}">${esc(name)}</span><span class="seg3" data-clip="${esc(c.id)}">
         ${[['', 'Auto'], ['original', 'Keep'], ['voice', 'Voice'], ['mute', 'Mute']].map(([k, l]) =>
-          `<button data-v="${k}" class="${m === k ? 'on' : ''}" ${k === 'voice' && !voiceOK ? 'disabled title="Needs Apple voice isolation"' : ''} ${k === '' ? `title="Now: ${auto}"` : ''}>${l}</button>`).join('')}</span></div>`; }).join('')}
-
-    <label class="f" style="margin-top:20px">Mixer</label>
-    ${mixerHTML()}
-    <label class="f" style="margin-top:20px">Sound effects</label>
+          `<button data-v="${k}" class="${m === k ? 'on' : ''}" ${k === 'voice' && !voiceOK ? 'disabled title="Needs Apple voice isolation"' : ''} ${k === '' ? `title="Now: ${auto}"` : ''}>${l}</button>`).join('')}</span></div>`; }).join('')
+      : '<p class="faint">The beat edit sets sound with the choices above.</p>'}
+    </details>
+    <details class="adv"><summary>Mixer</summary>${mixerHTML()}</details>
+    <details class="adv"><summary>Sound effects</summary>
+    <div class="trow"><span>Whoosh at each new question</span><span class="toggle ${S.whoosh ? 'on' : ''}" id="whoosh"></span></div>
     <div class="ideas">${(SND.sfx_ideas || []).map(i => `<span class="chip" data-idea="${esc(i)}">${esc(i)}</span>`).join('')}</div>
     <div style="display:flex;gap:6px"><input id="fq" type="text" placeholder="Search sound effects"><button id="fgo">Search</button></div>
     <div id="fres"></div>
     ${(S.sfx || []).length ? `<p class="help" style="margin-top:10px">In the edit:</p>` + S.sfx.map((x, i) => `<div class="crow"><span class="t" style="color:var(--lav-hi);cursor:pointer" data-at="${x.at}">${fmt(x.at)}</span><span class="n">${esc(x.title)}</span>
-      <input type="range" min="-24" max="0" value="${x.db}" data-fxdb="${i}" style="width:80px"><button class="ghost" data-rmfx="${i}" title="Remove">✕</button></div>`).join('') : ''}`;
+      <input type="range" min="-24" max="0" value="${x.db}" data-fxdb="${i}" style="width:80px"><button class="ghost" data-rmfx="${i}" title="Remove">✕</button></div>`).join('') : ''}
+    </details>
+    <div class="trow" style="margin-top:14px"><span class="dim">Transitions and camera moves</span><button class="ghost" id="tomotion">Motion →</button></div>`;
   $$('#pb [data-prev]').forEach(b => b.onclick = () => playPreview(b.dataset.prev, b));
   $$('#pb [data-use]').forEach(b => b.onclick = () => useTrack(b.dataset.use, b));
   $('#mgo').onclick = () => searchMusic($('#mq').value);
   $('#mq').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') searchMusic($('#mq').value); };
-  $('#mixon').onclick = () => setMix(!mixOn);
   if (t) {
-    $('#ddb').oninput = e => e.target.nextElementSibling.textContent = e.target.value + ' dB';
-    $('#ddb').onchange = e => saveSound({duck_db: +e.target.value});
+    $('#mixon').onclick = () => { setMix(!mixOn); renderSound(); };
+    ['mdb', 'ddb'].forEach(id => { const r = $('#' + id);
+      r.oninput = () => r.nextElementSibling.textContent = r.value + ' dB';
+      r.onchange = () => saveSound({[id === 'mdb' ? 'music_db' : 'duck_db']: +r.value}); });
     const setSpan = async p => { Object.assign(SND.sound, p); await saveSound(p); draw(); renderSound(); };
     $('#m-start').onchange = e => setSpan({music_start: Math.max(0, +e.target.value || 0)});
     $('#m-off').onchange = e => setSpan({music_offset: Math.max(0, Math.min(+e.target.value || 0, (musicSpan().td || 1e9) - 0.5))});
@@ -641,17 +768,17 @@ function renderSound() {
     ['fi', 'fo'].forEach(k => { const r = $('#m-' + k);
       r.oninput = () => r.nextElementSibling.textContent = (+r.value).toFixed(1) + ' s';
       r.onchange = () => { const p = {[k === 'fi' ? 'music_fade_in' : 'music_fade_out']: +r.value}; Object.assign(SND.sound, p); saveSound(p); draw(); }; });
-    $('#snap').onclick = async () => { const r = await api(BASE + '/api/sound/snap', {});
+    $$('#sbeats button').forEach(b => b.onclick = async () => { await saveSound({shot_beats: +b.dataset.v}); renderSound(); });
+    $('#beatgo').onclick = makeBeatEdit;
+    if ($('#talkback')) $('#talkback').onclick = async () => { const r = await api(BASE + '/api/sound/talk', {});
+      undo.push(JSON.stringify(rc.clips)); rc = r.roughcut; rebuild(); draw(); refreshOverlays(); loadFraming(); await reloadSound(); mixChanged(); toast('Back to the talking edit'); };
+    if ($('#snap')) $('#snap').onclick = async e => { e.preventDefault(); const r = await api(BASE + '/api/sound/snap', {every: S.snap_every || 1});
       undo.push(JSON.stringify(rc.clips)); rc = r.roughcut; rebuild(); draw(); refreshOverlays(); loadFraming(); mixChanged();
       toast(r.moved ? `${r.moved} cuts now land on the beat` : 'Cuts were already on the beat (or too close to words to move)'); };
   }
-  $$('#fit button').forEach(b => b.onclick = async () => { await saveSound({fit: b.dataset.v});
-    if (t) { const tr = {...t}; delete tr.file; SND.sound.suggestions = [tr, ...(SND.sound.suggestions || []).filter(x => x.id !== t.id)];
-      await useTrack(t.id, b); } else renderSound(); });
-  $$('#every button').forEach(b => b.onclick = async () => { await saveSound({snap_every: +b.dataset.v}); if (t) $('#snap').click(); renderSound(); });
-  $$('#dflt button').forEach(b => b.onclick = async () => { await saveSound({default_audio: b.dataset.v}); await reloadSound(); });
+  $$('#dflt button').forEach(b => b.onclick = async () => { await saveSound({default_audio: b.dataset.v}); await reloadSound(); if (!mixOn) setMix(true); });
   bindMixer();
-  $$('#trans button').forEach(b => b.onclick = async () => { await saveSound({transitions: b.dataset.v}); renderSound(); });
+  $('#tomotion').onclick = () => showPanel('motion');
   $('#whoosh').onclick = async e => { const on = !e.target.classList.contains('on'); e.target.classList.toggle('on', on);
     const j = await waitJob((await api(BASE + '/api/sound/whoosh', {on})).job);
     if (j.status === 'error') toast(j.error); await reloadSound(); mixChanged(); };
@@ -665,6 +792,55 @@ function renderSound() {
   $$('[data-rmfx]').forEach(b => b.onclick = async () => { const fx = [...SND.sound.sfx]; fx.splice(+b.dataset.rmfx, 1); await saveSound({sfx: fx}); renderSound(); draw(); });
   $$('[data-fxdb]').forEach(r => r.onchange = async () => { const fx = [...SND.sound.sfx]; fx[+r.dataset.fxdb] = {...fx[+r.dataset.fxdb], db: +r.value}; await saveSound({sfx: fx}); });
   $$('[data-at]').forEach(x => x.onclick = () => seekRec(+x.dataset.at));
+  $('#lq').onkeydown = e => e.stopPropagation();
+  $('#lq').oninput = () => renderLines();
+  loadLines();
+}
+// --- lines to unmute ---------------------------------------------------------------
+let LINES = null, lineAudio = null;
+async function loadLines() {
+  if (!LINES) { try { LINES = (await api(BASE + '/api/lines')).lines; } catch { LINES = []; } }
+  renderLines();
+}
+function hlFor(l) { return (SND.sound.highlights || []).find(h => h.media === l.media && h.s < l.e - 0.05 && h.e > l.s + 0.05); }
+function renderLines() {
+  const box = $('#lines'); if (!box) return;
+  const q = ($('#lq')?.value || '').trim().toLowerCase();
+  const rows = LINES.filter(l => !q || l.text.toLowerCase().includes(q));
+  if (!rows.length) { box.innerHTML = `<p class="faint">${LINES.length ? 'No line matches.' : 'No speech found in this project.'}</p>`; return; }
+  let lastFile = null;
+  box.innerHTML = rows.slice(0, 400).map(l => { const on = !!hlFor(l);
+    const head = l.file !== lastFile ? `<div class="lfile">${esc(l.file)}</div>` : ''; lastFile = l.file;
+    return head + `<div class="line ${on ? 'on' : ''}" data-l="${LINES.indexOf(l)}"><input type="checkbox" ${on ? 'checked' : ''} title="Unmute this line">
+      <span class="lt">${esc(l.text)}</span><span class="faint">${(l.e - l.s).toFixed(1)}s</span><button class="ghost sm" data-hear title="Listen">▶</button></div>`; }).join('');
+  $$('#lines .line').forEach(r => { const l = LINES[+r.dataset.l];
+    r.querySelector('input').onchange = async e => {
+      let hs = [...(SND.sound.highlights || [])];
+      if (e.target.checked) hs.push({media: l.media, s: l.s, e: l.e, text: l.text});
+      else hs = hs.filter(h => !(h.media === l.media && h.s < l.e - 0.05 && h.e > l.s + 0.05));
+      r.classList.toggle('on', e.target.checked);
+      await saveSound({highlights: hs});
+      if (SND.sound.default_audio !== 'mute' && e.target.checked && !SND.beat_edit) toast('Tip: choose “Music only” so just your picked lines are heard');
+      if (!mixOn) setMix(true);
+      const lab = $('#pb label.f .faint'); if (lab) lab.textContent = `(${SND.sound.highlights.length})`; };
+    r.querySelector('[data-hear]').onclick = () => hearLine(l, r.querySelector('[data-hear]')); });
+}
+function hearLine(l, btn) {
+  if (lineAudio) { lineAudio.pause(); lineAudio = null; $$('#lines [data-hear]').forEach(b => b.textContent = '▶'); }
+  if (btn.dataset.playing) { delete btn.dataset.playing; return; }
+  const a = new Audio(BASE + '/media/' + l.media); lineAudio = a; btn.textContent = '■'; btn.dataset.playing = 1;
+  a.addEventListener('loadedmetadata', () => { a.currentTime = Math.max(0, l.s - 0.1); a.play().catch(() => {}); }, {once: true});
+  a.ontimeupdate = () => { if (a.currentTime >= l.e + 0.15) { a.pause(); btn.textContent = '▶'; delete btn.dataset.playing; } };
+}
+async function makeBeatEdit() {
+  const b = $('#beatgo'); b.disabled = true; b.textContent = 'Finding shots and cutting to the beat…';
+  try {
+    const j = await waitJob((await api(BASE + '/api/sound/beatcut', {shot_beats: SND.sound.shot_beats || 4})).job);
+    if (j.status === 'error') throw new Error(j.error);
+    undo.push(JSON.stringify(rc.clips)); rc = j.roughcut; rebuild(); draw(); refreshOverlays(); loadFraming();
+    await reloadSound(); mixState = 'stale'; setMix(true); seekRec(0);
+    toast(`Beat edit ready: ${rc.clips.length} shots, all on the beat`);
+  } catch (e) { toast(e.message || 'The beat edit failed'); b.disabled = false; b.textContent = '♩ Make the beat edit'; }
 }
 const STRIPS = [['voice', 'Voices & clip audio'], ['music', 'Music'], ['sfx', 'Effects'], ['master', 'Master']];
 function mixerHTML() {
@@ -796,6 +972,16 @@ function moHTML(x, u, W, H) {
       css = `clip-path:inset(-50% calc(100% - ${Math.max(0, r)}px) -50% 0);`; tf = 'none';
       if (u < .65) pre = `<div class="mo" style="left:${left - sz + (w + 2 * sz) * u / .65}px;top:${L.y}px;width:${Math.max(2, sz * .08)}px;height:${sz * 1.2}px;background:${c.accent}"></div>`;
       break; }
+    case 'kinetic': { const ws = text.split(/\s+/); inner = ws.map((wd, i) => { const v = u - i * .14, sc = v < 0 ? .4 : v < .15 ? .4 + .78 * ease(v / .15) : 1.18 - .18 * ease((v - .15) / .11);
+      return `<span style="display:inline-block;opacity:${v >= 0 ? 1 : 0};transform:scale(${sc.toFixed(3)});${i === ws.length - 1 && ws.length > 1 ? 'color:' + c.accent : ''}">${esc(wd)}</span>`; }).join(' '); break; }
+    case 'highlight': { const pad = sz * .25, f = ease(Math.max(0, u - .15) / .5);
+      pre = `<div class="mo" style="left:${left - pad}px;top:${L.y + sz * .55}px;width:${(w + pad * 2) * f}px;height:${sz * .6}px;background:${c.accent};opacity:${.81 * out}"></div>`;
+      op *= ease(u / .25); break; }
+    case 'rise': tf += ` translateY(${sz * .55 * (1 - ease(u / .52))}px)`;
+      inner = text.split(/\s+/).map((wd, i) => `<span style="opacity:${Math.min(1, Math.max(0, (u - i * .08) / .26))}">${esc(wd)}</span>`).join(' '); break;
+    case 'focus': { const e = ease(u / .65); tf += ` scale(${1.08 - .08 * e})`; css = `filter:blur(${(12 * (1 - e) / 3).toFixed(2)}px);`; op *= Math.min(1, u / .65); break; }
+    case 'underline': op *= ease(u / .3);
+      pre = `<div class="mo" style="left:${left}px;top:${L.y + sz * 1.18}px;width:${w * ease((u - .12) / .5)}px;height:${Math.max(3, sz * .09)}px;background:${c.accent};opacity:${out}"></div>`; break;
   }
   const fg = x.color === 'accent' ? c.accent : c.text;
   const main = `<div class="mo" style="left:${x.preset === 'wipe' ? left : L.x}px;top:${L.y}px;transform:${tf};font-family:${esc(font)};font-size:${sz}px;color:${fg};opacity:${op};text-shadow:0 1px ${sz / 22}px rgba(0,0,0,.5);${css}">${inner}</div>`;
