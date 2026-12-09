@@ -65,6 +65,8 @@ def scenes(project: Project, m: dict) -> list[float]:
     r = subprocess.run(low_priority(["ffmpeg", "-v", "info", "-nostats", "-i", str(src), "-an",
                                      "-vf", f"scale=160:-2,select='gt(scene,{SCENE_T})',showinfo",
                                      "-f", "null", "-"]), capture_output=True, text=True)
+    if r.returncode != 0:  # don't cache a failure as "no scene changes"
+        raise RuntimeError(r.stderr[-500:] or "ffmpeg failed")
     cuts = sorted({round(float(x), 3) for x in re.findall(r"pts_time:([\d.]+)", r.stderr)})
     cache.parent.mkdir(parents=True, exist_ok=True)
     project.write_json(cache, {"path": m["path"], "cuts": cuts})
