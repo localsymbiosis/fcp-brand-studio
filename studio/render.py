@@ -233,12 +233,13 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
     frames = an.framing(project, edl, aspect_name) if aspect_name in an.ASPECTS else []
     from . import music as mu
     sound = mu.load_sound(project)
-    use_mix = opts.get("audio", True) and (bool(sound.get("voiceovers")) or (opts.get("music", True) and bool(
-        (sound.get("track") and sound.get("music", True)) or sound.get("sfx")
-        or any(v != "original" for v in (sound.get("clip_audio") or {}).values()))))
+    # the soundtrack is always built as one mix: dialogue crossfades, J/L cuts, music, effects
+    use_mix = bool(opts.get("audio", True))
     if not opts.get("music", True):
         sound = dict(sound, track=None, sfx=[], whoosh=False)
-    dips = sound.get("transitions") == "dip"
+    from . import polish
+    pol = polish.settings(sound)
+    pplan = polish.plan(edl, rc, sound)
     fps = min(60, round(src0.get("fps") or 30))
     grade = st.GRADES.get(style.get("grade_used") or "natural", st.GRADES["natural"])["ff"]
     total = edl[-1]["rec_out"]
@@ -250,10 +251,20 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
     weight_parts = 0.6
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
-        parts = []
+        parts, segs = [], [[]]
         for i, p in enumerate(edl):
             m = p["media"]
-            dur = p["out"] - p["in"]
+            hin, hout = polish.handles(pplan, i)
+            if pplan[i]["trans"] and segs[-1]:
+                segs.append([])
+            a_src = max(0.0, p["in"] - hin)
+            pre = hin - (p["in"] - a_src)  # missing head handle: hold the first frame
+            mdur = float(m.get("duration") or 0) or 1e9
+            b_src = min(mdur, p["out"] + hout)
+            post = hout - (b_src - p["out"])
+            dur = b_src - a_src
+            # whole-frame lengths taken from the timeline, so many cuts never drift out of sync
+            nfr = max(1, round(p["rec_out"] * fps) - round(p["rec_in"] * fps) + round(hin * fps) + round(hout * fps))
             part = tdp / f"p{i:05d}.mov"
             vf = [f"scale={W}:{H}:force_original_aspect_ratio=decrease",
                   f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2", f"fps={fps}", "format=yuv420p"]
@@ -270,46 +281,63 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
             cc = st.color_ff(style.get("color"))
             if cc:
                 vf.insert(-1, cc)  # before the final pixel-format conversion
-            if dips:  # quick dip through black where the camera/clip changes
-                if i > 0 and edl[i - 1]["media"]["id"] != m["id"]:
-                    vf.append("fade=t=in:st=0:d=0.12")
-                if i < len(edl) - 1 and edl[i + 1]["media"]["id"] != m["id"]:
-                    vf.append(f"fade=t=out:st={max(0, dur - 0.12):.3f}:d=0.12")
-            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{p['in']:.3f}", "-t", f"{dur:.3f}",
-                   "-i", str(project.root / m["path"])]
-            amap = "0:a:0?"
-            sync = m.get("synced_audio")
-            if sync:
-                ext_m = media_all[sync["media"]]
-                cmd += ["-ss", f"{max(0.0, p['in'] - sync['offset']):.3f}", "-t", f"{dur:.3f}",
-                        "-i", str(project.root / ext_m["path"])]
-                amap = "1:a:0"
-            cmd += ["-map", "0:v:0", "-map", amap, "-vf", ",".join(vf),
-                    "-af", f"afade=t=in:d={FADE},afade=t=out:st={max(0, dur - FADE):.3f}:d={FADE},aresample=48000",
-                    "-ac", "2", "-c:v", "prores_ks", "-profile:v", "0", "-c:a", "pcm_s16le", "-shortest", str(part)]
+            # hold the first/last frame where the source has no handle, plus a spare frame or two
+            vf.insert(-1, f"tpad=start_duration={max(0, pre):.3f}:stop_duration={max(0, post) + 0.1:.3f}"
+                          ":start_mode=clone:stop_mode=clone")
+            z0, z1 = pplan[i]["zoom"]
+            for k, f in enumerate(polish.zoom_filter(z0, z1, W, H, fps, nfr)):
+                vf.insert(-1, f)
+            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{a_src:.3f}", "-t", f"{dur:.3f}",
+                   "-i", str(project.root / m["path"]), "-map", "0:v:0", "-vf", ",".join(vf),
+                   "-frames:v", str(nfr), "-an", "-c:v", "prores_ks", "-profile:v", "0", str(part)]
             _ff_low(cmd)
             parts.append(part)
+            segs[-1].append((part, nfr))
             if progress:
                 progress(weight_parts * (i + 1) / len(edl))
         if end_s:
-            parts.append(_end_card(project, kit, tdp, W, H, fps, end_s, st))
-        lst = tdp / "list.txt"
-        lst.write_text("".join(f"file '{p.name}'\n" for p in parts))
-        # final pass: logo + captions/titles over the joined cut
-        inputs = ["-f", "concat", "-safe", "0", "-i", "list.txt"]
-        chain = "[0:v]"
-        filters = []
+            card = _end_card(project, kit, tdp, W, H, fps, end_s, st)
+            if pol["transitions"] != "cut":  # ease into the end card
+                segs.append([(card, round(end_s * fps))])
+                pplan.append({"trans": ("fadeblack", min(0.6, end_s / 3))})
+            else:
+                segs[-1].append((card, round(end_s * fps)))
+        # join: hard cuts inside a segment, transitions between segments
+        inputs, filters = [], []
+        joins = [x["trans"] for x in pplan if x.get("trans")]
+        for k, seg in enumerate(segs):
+            (tdp / f"seg{k}.txt").write_text("".join(f"file '{pp.name}'\n" for pp, _ in seg))
+            inputs += ["-f", "concat", "-safe", "0", "-i", f"seg{k}.txt"]
+        if len(segs) == 1:
+            chain = "[0:v]"
+        else:
+            filters.append(f"[0:v]settb=AVTB,fps={fps}[s0]")
+            acc = sum(n for _, n in segs[0]) / fps
+            prev = "[s0]"
+            for k in range(1, len(segs)):
+                name, d = joins[k - 1]
+                filters.append(f"[{k}:v]settb=AVTB,fps={fps}[i{k}]")
+                filters.append(f"{prev}[i{k}]xfade=transition={name}:duration={d:.3f}:offset={acc - d:.4f}[s{k}]")
+                acc += sum(n for _, n in segs[k]) / fps - d
+                prev = f"[s{k}]"
+            chain = prev
+        n_seg = len(segs)
+        fin = polish.FINISHES[pol["finish"]][1]
+        if fin:
+            filters.append(f"{chain}{fin}[vf]")
+            chain = "[vf]"
         logo_file = None
         if kit and style.get("logo") and (kit.get("logo_light") or kit.get("logo")):
             logo_file = Path(style["kit_dir"]) / (kit.get("logo_light") or kit.get("logo"))
         if logo_file and logo_file.exists():
             inputs += ["-loop", "1", "-i", str(logo_file)]
+            logo_idx = n_seg
             lw = int(W * 0.11)
             corner = kit.get("logo_corner", "top-right")
             mx, my = int(W * 0.035), int(H * 0.05)
             x = f"W-w-{mx}" if "right" in corner else str(mx)
             y = f"H-h-{my}" if "bottom" in corner else str(my)
-            filters.append(f"[1:v]scale={lw}:-1,format=rgba,colorchannelmixer=aa=0.85[lg]")
+            filters.append(f"[{logo_idx}:v]scale={lw}:-1,format=rgba,colorchannelmixer=aa=0.85[lg]")
             filters.append(f"{chain}[lg]overlay={x}:{y}:shortest=1:enable='lt(t,{total:.3f})'[v1]")
             chain = "[v1]"
         from . import motion
@@ -335,8 +363,8 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
             cmd += ["-filter_complex", ";".join(filters), "-map", chain]
         else:
             cmd += ["-map", "0:v"]
-        if opts.get("audio", True):
-            a_idx = inputs.count("-i") - 1 if use_mix else 0
+        if use_mix:
+            a_idx = inputs.count("-i") - 1
             cmd += ["-map", f"{a_idx}:a?", "-c:a", "aac" if ext == "mp4" else "pcm_s16le", "-b:a", "256k"]
         cmd += _video_encoder(opts["format"], H, opts["quality"])
         if ext == "mp4":
@@ -383,8 +411,7 @@ def _end_card(project, kit, tdp: Path, W: int, H: int, fps: int, seconds: float,
                f"fontsize={int(H * 0.045)}:x=(w-text_w)/2:y=h*0.7[b2];[b2]{fade},format=yuv420p[v]")
     else:
         fc += f";[b]{fade},format=yuv420p[v]"
-    cmd += ["-filter_complex", fc, "-map", "[v]", "-map", "1:a", "-c:v", "prores_ks", "-profile:v", "0",
-            "-c:a", "pcm_s16le", "-t", f"{seconds}", str(out)]
+    cmd += ["-filter_complex", fc, "-map", "[v]", "-an", "-c:v", "prores_ks", "-profile:v", "0", "-t", f"{seconds}", str(out)]
     _ff_low(cmd)
     return out
 

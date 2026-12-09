@@ -396,6 +396,12 @@ DEFAULT_SOUND = {
     "fit": "cut_to_music",  # cut_to_music: the song plays whole and cuts land on its beat; fit_music: song edited to the cut
     "snap_every": 1,        # cut on every beat (1), every 2 beats or every bar (4)
     "transitions": "cut",   # cut | dip (short dip to black on the beat at camera changes)
+    "transition_style": None,  # polish.TRANSITIONS key; None = smart (or dip for older projects)
+    "transition_s": 0.4,
+    "smooth_jumps": True,   # alternate punch-in framings hide jump cuts
+    "push_in": True,        # slow push-in on long holds
+    "smooth_audio": True,   # dialogue crossfades with J and L cuts
+    "finish": "clean",      # polish.FINISHES key: clean | film | vignette | glow
     "whoosh": False,        # a soft whoosh at each new question
     "whoosh_file": None,
     "mix": {},              # channel strips: voice / music / sfx / master (see MIX_DEFAULT)
@@ -560,12 +566,18 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
     sr = 48000 if final else 24000
     plan = plan_audio(project, edl, rc, sound)
     total = edl[-1]["rec_out"] if edl else 0.0
-    fade = 0.02
+    from . import polish
+    import numpy as np
+    smooth = polish.settings(sound)["smooth_audio"]
+    words_by_media: dict = {}
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
-        parts = []
+        length = total + tail
+        dbuf = np.zeros((int(round(total * sr)) + 1, 2), dtype=np.float32)
         for i, p in enumerate(plan):
             m, dur = p["media"], p["out"] - p["in"]
+            if p["mode"] == "mute":
+                continue
             part = tdp / f"a{i:05d}.wav"
             src, start = None, p["in"]
             if p["mode"] == "voice":
@@ -584,23 +596,31 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
                 elif m.get("has_audio", True):
                     src = project.root / (m["path"] if final or not m.get("wav") else m["wav"])
             if src is None:
-                cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"anullsrc=r={sr}:cl=stereo",
-                       "-t", f"{dur:.3f}", str(part)]
-            else:
-                cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-t", f"{dur:.3f}",
-                       "-i", str(src), "-vn", "-af",
-                       f"afade=t=in:d={fade},afade=t=out:st={max(0, dur - fade):.3f}:d={fade},"
-                       f"aresample={sr},apad=whole_dur={dur:.3f}",
-                       "-ac", "2", "-ar", str(sr), "-t", f"{dur:.3f}", str(part)]
+                continue
+            if m["id"] not in words_by_media:
+                words_by_media[m["id"]] = (project.read_json(project.transcript_path(m["id"])) or {}).get("words") or []
+            room = polish.word_room(words_by_media[m["id"]], p["in"], p["out"])
+            hin, hout = polish.audio_handles(plan, i, smooth, room,
+                                             (max(0.0, p["in"] - max(0.0, start)), float(m.get("duration") or 1e9)))
+            a0 = max(0.0, start - hin)
+            hin = start - a0 if start > 0 else 0.0
+            ln = dur + hin + hout
+            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{a0:.4f}", "-t", f"{ln:.4f}",
+                   "-i", str(src), "-vn", "-af", f"aresample={sr},apad=whole_dur={ln:.4f}",
+                   "-ac", "2", "-ar", str(sr), "-t", f"{ln:.4f}", "-c:a", "pcm_s16le", str(part)]
             r = subprocess.run(low_priority(cmd), capture_output=True, text=True)
             if r.returncode != 0:
                 raise RuntimeError(r.stderr[-1500:])
-            parts.append(part)
-        (tdp / "list.txt").write_text("".join(f"file '{x.name}'\n" for x in parts))
+            buf = polish.shape(polish.read_wav(part), sr, hin, hout)
+            part.unlink(missing_ok=True)
+            at = int(round((p["rec_in"] - hin) * sr))
+            if at < 0:
+                buf, at = buf[-at:], 0
+            buf = buf[:max(0, len(dbuf) - at)]
+            dbuf[at:at + len(buf)] += buf
         dlg = tdp / "dialogue.wav"
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt",
-                        "-c", "pcm_s16le", str(dlg)], check=True, capture_output=True, cwd=td)
-        length = total + tail
+        polish.write_wav(dlg, dbuf, sr)
+        del dbuf
         if sound.get("voiceovers"):
             from .capture import mix_voiceovers
             dlg = mix_voiceovers(project, sound["voiceovers"], dlg, length, sr, tdp / "dialogue_vo.wav")

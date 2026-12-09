@@ -145,6 +145,94 @@ def mark_fillers(words: list[dict], remove_soft: bool = False) -> None:
             words[i - 1].setdefault("filler", "repeat")
 
 
+LEAD_INS = {"so", "and", "but", "well", "okay", "ok", "yeah", "right", "anyway", "now", "also", "basically"}
+ENDS = (".", "!", "?")
+
+
+def sentences(words: list[dict], pause_s: float = 0.7) -> list[tuple[int, int]]:
+    """[i0, i1) word ranges of sentences: punctuation or a long pause ends one."""
+    out, a = [], 0
+    for i in range(1, len(words) + 1):
+        if i == len(words) or words[i - 1]["w"].rstrip().endswith(ENDS) or words[i]["s"] - words[i - 1]["e"] >= pause_s:
+            out.append((a, i))
+            a = i
+    return [x for x in out if x[1] > x[0]]
+
+
+def mark_retakes(words: list[dict]) -> int:
+    """A speaker who restarts a line ("We started in— We started in 2019 with...")
+    leaves a false start: when a sentence's opening is repeated by one of the
+    next two sentences, drop the earlier take and keep the later one."""
+    sents = sentences(words)
+    toks = [tokens(" ".join(w["w"] for w in words[a:b])) for a, b in sents]
+    n = 0
+    for k, (a, b) in enumerate(sents):
+        t = toks[k]
+        if len(t) < 2:
+            continue
+        for j in (k + 1, k + 2):
+            if j >= len(sents) or len(toks[j]) < 2:
+                continue
+            head = t[:8]
+            other = toks[j][:len(head)]
+            if len(head) >= 3 or len(toks[j]) > len(t):
+                if difflib.SequenceMatcher(None, head, other).ratio() >= 0.75 and len(toks[j]) >= len(t) * 0.6:
+                    for w in words[a:b]:
+                        w.setdefault("filler", "retake")
+                    n += 1
+                    break
+    return n
+
+
+def trim_edges(ws: list[dict]) -> None:
+    """Start a soundbite clean (no leading "So," / "And") and end it on a
+    finished sentence when the last one trails off."""
+    live = [w for w in ws if not w.get("filler")]
+    if len(live) >= 6:
+        for w in live[:2]:
+            if norm(w["w"]) in LEAD_INS:
+                w["filler"] = "lead"
+            else:
+                break
+    live = [w for w in ws if not w.get("filler")]
+    if len(live) >= 10 and not live[-1]["w"].rstrip().endswith(ENDS):
+        ends = [i for i, w in enumerate(live) if w["w"].rstrip().endswith(ENDS)]
+        if ends and ends[-1] >= len(live) * 0.5 and len(live) - 1 - ends[-1] <= 12:
+            for w in live[ends[-1] + 1:]:
+                w["filler"] = "tail"
+
+
+def smooth_pieces(pieces: list[list[float]], min_gap: float = 0.2, min_len: float = 0.5,
+                  bridge: float = 0.7, removed: list[tuple[float, float]] = ()) -> list[list[float]]:
+    """No choppy micro-edits: a cut that removes under `min_gap` of pause plays
+    through (a tiny jump in the picture looks like a glitch), and a sliver
+    shorter than `min_len` joins its nearest neighbour across a short pause.
+    Never joins across a removed word (`removed` spans)."""
+    def clear(a, b):
+        return not any(s < b and e > a for s, e in removed)
+    out: list[list[float]] = []
+    for a, b in pieces:
+        if out and a - out[-1][1] < min_gap and clear(out[-1][1], a):
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    i = 0
+    while i < len(out):
+        a, b = out[i]
+        if b - a < min_len and len(out) > 1:
+            gl = a - out[i - 1][1] if i and clear(out[i - 1][1], a) else 1e9
+            gr = out[i + 1][0] - b if i + 1 < len(out) and clear(b, out[i + 1][0]) else 1e9
+            if min(gl, gr) <= bridge:
+                if gl <= gr:
+                    out[i - 1][1] = b
+                else:
+                    out[i + 1][0] = a
+                del out[i]
+                continue
+        i += 1
+    return out
+
+
 def build_pieces(words: list[dict], start: float, end: float, min_silence: float,
                  pad: float) -> list[list[float]]:
     """Keep ranges around non-filler words. Short pauses are kept; pauses
@@ -171,7 +259,8 @@ def build_pieces(words: list[dict], start: float, end: float, min_silence: float
         filler_since = None
     if filler_since and pieces:
         pieces[-1][1] = min(pieces[-1][1], filler_since[0])
-    return [[round(a, 3), round(b, 3)] for a, b in pieces if b - a > 0.05]
+    return [[round(a, 3), round(b, 3)] for a, b in smooth_pieces(
+        pieces, removed=[(w["s"], w["e"]) for w in words if w.get("filler")]) if b - a > 0.05]
 
 
 def score_clip(c: dict) -> float:
@@ -190,7 +279,37 @@ def score_clip(c: dict) -> float:
     else:
         length = max(0.2, 1 - (dur - 40) / 80)
     bonus = min(0.3, 0.15 * len(c.get("objectives") or []))
+    live = [w for w in ws if not w.get("filler")]
+    craft = 0.0  # editorial qualities, worth only as much as the delivery is fluent
+    # finished thought: ends on a full stop, not mid-sentence
+    if live and live[-1]["w"].rstrip().endswith(ENDS):
+        craft += 0.06
+    # natural pace: not rushed, not dragging (words per kept second)
+    wps = len(live) / dur if dur else 0
+    if 1.8 <= wps <= 3.8:
+        craft += 0.05
+    # a strong opening line: numbers, "you", contrast and stakes words
+    head = tokens(" ".join(w["w"] for w in live[:14]))
+    if any(t.isdigit() or t in HOOKS for t in head):
+        craft += 0.05
+    bonus += craft * fluency
+    retakes = sum(1 for w in ws if w.get("filler") == "retake")
+    bonus -= min(0.15, retakes / n * 0.5)
     return round(0.35 * fluency + 0.2 * conf + 0.45 * length + bonus, 3)
+
+
+HOOKS = {"you", "your", "never", "always", "secret", "mistake", "mistakes", "best", "worst", "why",
+         "how", "most", "first", "biggest", "but", "actually", "truth", "problem", "favourite", "favorite"}
+
+
+def similar(a: dict, b: dict) -> float:
+    """Word overlap of two moments (0..1): the same line said in two takes."""
+    def bag(c):
+        return {t for t in tokens(c.get("text") or " ".join(w["w"] for w in c["words"])) if t not in STOP}
+    ta, tb = bag(a), bag(b)
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / min(len(ta), len(tb))
 
 
 def select_best(clips: list[dict], target_s: float | None, by_question: bool) -> None:
@@ -207,12 +326,17 @@ def select_best(clips: list[dict], target_s: float | None, by_question: bool) ->
     budget = target_s if target_s else float("inf")
     total = 0.0
 
+    picked: list[dict] = []
+
     def take(c):
         nonlocal total
+        if any(o.get("question_id") == c.get("question_id") and similar(c, o) >= 0.7 for o in picked):  # another take of a line already in
+            return False
         d = sum(b - a for a, b in c["pieces"])
         if total + d > budget * 1.1 and total > 0:
             return False
         c["enabled"] = True
+        picked.append(c)
         total += d
         return True
     if by_question:
@@ -259,6 +383,8 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
         words = [dict(w) for w in tr["words"]]
         if cfg.get("remove_fillers", True):
             mark_fillers(words, remove_soft=cfg.get("remove_soft_fillers", False))
+        if cfg.get("remove_retakes", True):
+            mark_retakes(words)
         found = find_questions(words, questions) if questions else []
         # boundaries: [question span][answer span][question span][answer span]...
         spans = []
@@ -289,6 +415,8 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
             ws = words[i0:i1]
             if not ws:
                 continue
+            if kind != "question" and cfg.get("clean_edges", True):
+                trim_edges(ws)
             s0 = ws[0]["s"]
             s1 = ws[-1]["e"]
             text = " ".join(w["w"] for w in ws)
