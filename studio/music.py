@@ -383,7 +383,11 @@ DEFAULT_SOUND = {
     "music": True,          # include music in previews and exports
     "music_db": -14.0,      # music level under no speech
     "duck_db": -10.0,       # extra reduction while someone is talking
-    "music_offset": 0.0,    # where in the track the edit starts (s)
+    "music_offset": 0.0,    # where in the track the music clip starts (its in-point, s)
+    "music_start": 0.0,     # where on the edit's timeline the music clip starts (s)
+    "music_len": None,      # how long the music clip runs on the timeline (None: to the end of the edit)
+    "music_fade_in": 0.0,
+    "music_fade_out": 2.5,
     "beats": [],
     "clip_audio": {},       # clip id -> "original" | "voice" | "mute"
     "default_audio": "auto",  # auto: speech kept (voice only if there's music under it), b-roll muted
@@ -529,6 +533,22 @@ def question_starts(edl: list[dict], rc: dict) -> list[float]:
     return out
 
 
+def music_span(sound: dict, total: float, track_dur: float | None = None) -> tuple[float, float, float]:
+    """(timeline start, in-point in the song, length) of the music clip."""
+    start = max(0.0, float(sound.get("music_start") or 0))
+    off = max(0.0, float(sound.get("music_offset") or 0))
+    ln = sound.get("music_len")
+    ln = max(0.0, total - start) if ln in (None, "") else max(0.0, float(ln))
+    if track_dur:
+        ln = min(ln, max(0.0, track_dur - off))
+    return start, off, min(ln, max(0.0, total - start))
+
+
+def beat_offset(sound: dict) -> float:
+    """Song time minus timeline time: what snapping subtracts from the beat grid."""
+    return float(sound.get("music_offset") or 0) - float(sound.get("music_start") or 0)
+
+
 def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Path, tail: float = 0.0,
               final: bool = True, log=print) -> Path:
     """The edit's whole soundtrack as one WAV: dialogue (original, voice-only
@@ -594,10 +614,16 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
         mfile = music_dir(project) / track["file"] if track and track.get("file") else None
         if sound.get("music", True) and not mu_["mute"] and mfile and mfile.exists():
             inputs += ["-i", str(mfile)]
-            off = float(sound.get("music_offset") or 0)
-            fc.append(f"[1:a]atrim=start={off:.3f},asetpts=PTS-STARTPTS,aresample={sr},"
-                      f"apad=whole_dur={length:.3f},atrim=end={length:.3f},"
-                      f"afade=t=out:st={max(0, length - 2.5):.3f}:d=2.5,"
+            tdur = (track or {}).get("duration")
+            start, off, ln = music_span(sound, length, float(tdur) if tdur else None)
+            fi = min(float(sound.get("music_fade_in") or 0), ln / 2)
+            fo = min(float(sound.get("music_fade_out") if sound.get("music_fade_out") is not None else 2.5), ln / 2)
+            ms = int(start * 1000)
+            fc.append(f"[1:a]atrim=start={off:.3f}:duration={max(0.01, ln):.3f},asetpts=PTS-STARTPTS,aresample={sr},"
+                      + (f"afade=t=in:d={fi:.3f}," if fi > 0 else "")
+                      + (f"afade=t=out:st={max(0, ln - fo):.3f}:d={fo:.3f}," if fo > 0 else "")
+                      + (f"adelay={ms}:all=1,aresample={sr}:async=1:first_pts=0," if ms else "")
+                      + f"apad=whole_dur={length:.3f},atrim=end={length:.3f},"
                       + "".join(x + "," for x in eq_chain(mu_["eq"]))
                       + f"volume={float(sound.get('music_db', -14)) + mu_['db']}dB[m]")
             # duck the music while people talk (dialogue drives a compressor on the music)

@@ -305,7 +305,7 @@ def auto_music(p: Project, log=print) -> dict | None:
     if sound.get("track"):  # re-run: keep the chosen music, re-time the new cut to it
         if sound.get("beats"):
             media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
-            if mu.snap_to_beats(rc, media, sound["beats"], sound.get("music_offset") or 0,
+            if mu.snap_to_beats(rc, media, sound["beats"], mu.beat_offset(sound),
                                 every=sound.get("snap_every") or 1):
                 p.write_json(p.roughcut_path, rc)
         return sound["track"]

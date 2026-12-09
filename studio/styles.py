@@ -323,7 +323,8 @@ def title_cards(edl: list[dict], clips: dict, questions: list[dict], seconds: fl
 
 
 def build_ass(edl: list[dict], clips: dict, questions: list[dict], style: dict,
-              width: int, height: int) -> str:
+              width: int, height: int, texts: list[dict] | None = None) -> str:
+    from . import motion
     kit = style.get("kit_data") or DEFAULT_KIT
     col = kit["colors"]
     cap = kit["captions"]
@@ -369,6 +370,9 @@ def build_ass(edl: list[dict], clips: dict, questions: list[dict], style: dict,
         for tc in title_cards(edl, clips, questions):
             events.append(f"Dialogue: 1,{_ass_time(tc['s'])},{_ass_time(tc['e'])},Title,,0,0,0,,"
                           f"{{\\fad(250,250)}}{_esc(tc['text'])}")
+    if texts:
+        styles.append(motion.ASS_STYLE)
+        events += motion.ass_events(texts, kit, width, height)
     return "\n".join([
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}", f"PlayResY: {height}",
         "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
