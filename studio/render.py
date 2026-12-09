@@ -233,9 +233,9 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
     frames = an.framing(project, edl, aspect_name) if aspect_name in an.ASPECTS else []
     from . import music as mu
     sound = mu.load_sound(project)
-    use_mix = opts.get("audio", True) and opts.get("music", True) and bool(
+    use_mix = opts.get("audio", True) and (bool(sound.get("voiceovers")) or (opts.get("music", True) and bool(
         (sound.get("track") and sound.get("music", True)) or sound.get("sfx")
-        or any(v != "original" for v in (sound.get("clip_audio") or {}).values()))
+        or any(v != "original" for v in (sound.get("clip_audio") or {}).values()))))
     if not opts.get("music", True):
         sound = dict(sound, track=None, sfx=[], whoosh=False)
     dips = sound.get("transitions") == "dip"

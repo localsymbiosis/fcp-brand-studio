@@ -11,14 +11,16 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
+from . import capture
 from . import render
 from . import styles as st_mod
 from .parse import summarize
 from .project import Project
 
 PLAYER_DIR = Path(__file__).parent / "player"
+CAPTURE_LOCK = threading.Lock()  # one recording/slideshow is added to the cut at a time
 
 
 def validate_roughcut(rc: dict) -> None:
@@ -163,6 +165,39 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(PLAYER_DIR / "roughcut.html")
         if path == "/export":
             return self._file(PLAYER_DIR / "export.html")
+        if path == "/studio":
+            return self._file(PLAYER_DIR / "studio.html")
+        if path == "/api/capture":
+            from . import analyze, music
+            snd = music.load_sound(p)
+            rc = p.read_json(p.roughcut_path) or {}
+            edl = render.edit_list(p, rc) if rc.get("clips") else []
+            prev = p.work / "renders" / "roughcut_preview.mp4"
+            return self._json({
+                "title": p.brief.get("title") or p.root.name,
+                "stills": capture.list_stills(p),
+                "voiceovers": snd.get("voiceovers") or [],
+                "media": [{k: m.get(k) for k in ("id", "path", "duration", "width", "height")}
+                          for m in p.read_json(p.media_index_path, []) or [] if m.get("kind") == "video"],
+                "clips": [{"id": c["id"], "media": c["media"], "text": (c.get("text") or "")[:80]}
+                          for c in rc.get("clips", []) if c.get("enabled")],
+                # a preview older than the cut is out of date: the studio makes a new one
+                "preview": int(prev.stat().st_mtime) if prev.exists() and (
+                    not p.roughcut_path.exists() or prev.stat().st_mtime >= p.roughcut_path.stat().st_mtime) else None,
+                "cut_length": edl[-1]["rec_out"] if edl else 0,
+                "cutout": bool(analyze.capabilities().get("cutout")),
+            })
+        if path.startswith("/stills/"):
+            f = capture.stills_dir(p) / Path(path[len("/stills/"):]).name
+            return self._file(f)
+        if path.startswith("/vendor/mp/"):
+            try:
+                f = capture.vendor_file(path[len("/vendor/mp/"):])
+            except OSError as e:
+                return self._json({"error": f"couldn't download background removal: {e}"}, 502)
+            if not f:
+                return self._json({"error": "not found"}, 404)
+            return self._file(f)
         if path.startswith("/player/"):
             f = (PLAYER_DIR / path[len("/player/"):]).resolve()
             if PLAYER_DIR.resolve() in f.parents:
@@ -181,6 +216,12 @@ class Handler(BaseHTTPRequestHandler):
                 "notes": p.read_json(p.work / "notes.json", []),
                 "state": p.read_json(p.state_path, {}),
             })
+        if path.startswith("/media-full/"):  # original file, for full-quality backgrounds in the studio
+            mid = path[len("/media-full/"):]
+            m = next((m for m in p.read_json(p.media_index_path, []) if m["id"] == mid), None)
+            if not m:
+                return self._json({"error": "unknown media"}, 404)
+            return self._file(p.root / m["path"])
         if path.startswith("/media/"):
             mid = path[len("/media/"):]
             m = next((m for m in p.read_json(p.media_index_path, []) if m["id"] == mid), None)
@@ -324,7 +365,64 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"job": run_job(self.jobs, "mix", mix)})
         return self._json({"error": "not found"}, 404)
 
+    def capture_post(self, p: Project, path: str):
+        """Uploads from the record studio arrive as raw bytes, not JSON."""
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        n = int(self.headers.get("Content-Length") or 0)
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        ext = capture.UPLOAD_EXT.get(ctype) or Path(q.get("name") or "").suffix.lower() or ".bin"
+        tmp = p.work / "uploads" / f"up{int(time.time() * 1000)}{ext}"
+        try:
+            if path == "/api/capture/still":
+                capture.receive(self.rfile, n, tmp)
+                if q.get("cutout") == "1":
+                    try:
+                        return self._json(capture.cutout_still(p, tmp, q.get("name") or "Selfie"))
+                    except Exception as e:  # noqa: BLE001 - the page keeps its own cut-out
+                        return self._json({"error": f"cut-out unavailable: {e}"}, 501)
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                return self._json(capture.add_still(p, tmp, q.get("name") or f"Still{ext}"))
+            if path in ("/api/capture/take", "/api/capture/voiceover"):
+                capture.receive(self.rfile, n, tmp)
+                if path.endswith("voiceover"):
+                    def vo():
+                        return {"voiceover": capture.add_voiceover(p, tmp, float(q.get("at") or 0))}
+                    return self._json({"job": run_job(self.jobs, "vo", vo)})
+
+                def take():
+                    with CAPTURE_LOCK:
+                        f = capture.finish_take(p, tmp, q.get("name") or "Take")
+                        clip = capture.add_to_cut(p, f, after=q.get("after") or None,
+                                                  transcribe=q.get("transcribe", "1") == "1", log=lambda *_: None)
+                    return {"clip": clip["id"], "file": f.name}
+                return self._json({"job": run_job(self.jobs, "take", take)})
+            data = self._body()
+            if path == "/api/capture/slideshow":
+                def show():
+                    with CAPTURE_LOCK:
+                        f = capture.slideshow(p, data.get("stills") or [], data.get("seconds", 4),
+                                              bool(data.get("zoom", True)), data.get("aspect") or "16:9",
+                                              data.get("title") or "Slideshow")
+                        clip = capture.add_to_cut(p, f, after=data.get("after") or None, transcribe=False,
+                                                  log=lambda *_: None)
+                    return {"clip": clip["id"], "file": f.name}
+                return self._json({"job": run_job(self.jobs, "slides", show)})
+            if path == "/api/capture/voiceover/update":
+                return self._json({"voiceovers": capture.update_voiceover(p, str(data["id"]), data)})
+            if path == "/api/capture/still/delete":
+                f = capture.stills_dir(p) / Path(str(data.get("name") or "")).name
+                if f.is_file():
+                    f.unlink()
+                return self._json({"stills": capture.list_stills(p)})
+        except (ValueError, KeyError, json.JSONDecodeError) as e:
+            tmp.unlink(missing_ok=True)
+            return self._json({"error": str(e)}, 400)
+        return self._json({"error": "not found"}, 404)
+
     def project_post(self, p: Project, path: str):
+        if path.startswith("/api/capture/"):
+            return self.capture_post(p, path)
         try:
             data = self._body()
             if path == "/api/roughcut":

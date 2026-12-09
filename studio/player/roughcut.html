@@ -132,6 +132,7 @@
     <div class="grp"><span class="lbl">Zoom</span><input id="zoom" type="range" min="2" max="200" value="20" style="width:110px"></div>
     <div class="notein"><input id="note" type="text" placeholder="Leave a note at the playhead…"><button id="addnote">Add</button></div>
     <span style="flex:1"></span><span id="save"></span>
+    <a class="btn" id="tostudio" href="studio" title="Record yourself, a voiceover or a slideshow">● Record</a>
     <button id="approve">Approve rough cut</button>
     <a class="btn primary" id="toexport" href="export">Next: Export ›</a>
   </div>
@@ -140,7 +141,7 @@
 const BASE = location.pathname.replace(/\/(roughcut|edit)?$/, '');
 const SLUG = BASE.startsWith('/p/') ? decodeURIComponent(BASE.slice(3)) : null;
 $('#top').innerHTML = topbar({step: 2, slug: SLUG});
-if (!SLUG) $('#toexport').style.display = 'none';
+if (!SLUG) { $('#toexport').style.display = 'none'; $('#tostudio').style.display = 'none'; }
 const v = $('#v');
 let P = null, rc = null, media = {}, seq = [], total = 0, cur = 0, playing = false, curMedia = null;
 let undo = [], saveTimer = null, peaks = {}, scale = 20, panel = 'transcript';

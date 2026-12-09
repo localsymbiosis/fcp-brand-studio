@@ -388,6 +388,7 @@ DEFAULT_SOUND = {
     "clip_audio": {},       # clip id -> "original" | "voice" | "mute"
     "default_audio": "auto",  # auto: speech kept (voice only if there's music under it), b-roll muted
     "sfx": [],              # [{id, title, file, at (timeline s), db}]
+    "voiceovers": [],       # [{id, file (work/voiceover), at (timeline s), dur, db}] recorded in the studio
     "fit": "cut_to_music",  # cut_to_music: the song plays whole and cuts land on its beat; fit_music: song edited to the cut
     "snap_every": 1,        # cut on every beat (1), every 2 beats or every bar (4)
     "transitions": "cut",   # cut | dip (short dip to black on the beat at camera changes)
@@ -580,6 +581,9 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt",
                         "-c", "pcm_s16le", str(dlg)], check=True, capture_output=True, cwd=td)
         length = total + tail
+        if sound.get("voiceovers"):
+            from .capture import mix_voiceovers
+            dlg = mix_voiceovers(project, sound["voiceovers"], dlg, length, sr, tdp / "dialogue_vo.wav")
         mx = mix_settings(sound)
         vo, mu_, fx_, ma = mx["voice"], mx["music"], mx["sfx"], mx["master"]
         inputs = ["-i", str(dlg)]
