@@ -233,13 +233,18 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
     frames = an.framing(project, edl, aspect_name) if aspect_name in an.ASPECTS else []
     from . import music as mu
     sound = mu.load_sound(project)
-    # the soundtrack is always built as one mix: dialogue crossfades, J/L cuts, music, effects
+    # the dialogue is always rebuilt as one crossfaded track (plus any music,
+    # effects and voice-overs), so cuts never click or chop
     use_mix = bool(opts.get("audio", True))
     if not opts.get("music", True):
         sound = dict(sound, track=None, sfx=[], whoosh=False)
-    from . import polish
-    pol = polish.settings(sound)
-    pplan = polish.plan(edl, rc, sound)
+    from . import edit as ed
+    look = ed.resolve(sound, project.brief)
+    if opts.get("transitions") is False:
+        look = dict(look, xfade=None)
+    if opts.get("motion") is False:
+        look = dict(look, punch=1.0, push=0.0)
+    eplan = ed.plan(edl, clips, look)
     fps = min(60, round(src0.get("fps") or 30))
     grade = st.GRADES.get(style.get("grade_used") or "natural", st.GRADES["natural"])["ff"]
     total = edl[-1]["rec_out"]
@@ -251,95 +256,101 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
     weight_parts = 0.6
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
-        parts, segs = [], [[]]
+        parts = []
         for i, p in enumerate(edl):
             m = p["media"]
-            hin, hout = polish.handles(pplan, i)
-            if pplan[i]["trans"] and segs[-1]:
-                segs.append([])
-            a_src = max(0.0, p["in"] - hin)
-            pre = hin - (p["in"] - a_src)  # missing head handle: hold the first frame
-            mdur = float(m.get("duration") or 0) or 1e9
-            b_src = min(mdur, p["out"] + hout)
-            post = hout - (b_src - p["out"])
-            dur = b_src - a_src
-            # whole-frame lengths taken from the timeline, so many cuts never drift out of sync
-            nfr = max(1, round(p["rec_out"] * fps) - round(p["rec_in"] * fps) + round(hin * fps) + round(hout * fps))
+            dur = p["out"] - p["in"]
+            pl = eplan[i]
+            # a piece followed by a transition runs on under it (handle)
+            tail = eplan[i + 1]["tdur"] if i + 1 < len(edl) and eplan[i + 1]["trans"] else 0.0
+            span = dur + tail
             part = tdp / f"p{i:05d}.mov"
-            vf = [f"scale={W}:{H}:force_original_aspect_ratio=decrease",
-                  f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2", f"fps={fps}", "format=yuv420p"]
             src_aspect = (m.get("width") or 16) / (m.get("height") or 9)
+            geo: list[str] = []
+            fit = [f"scale={W}:{H}:force_original_aspect_ratio=decrease", f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"]
             if frames and frames[i]["crop_w"] < 0.999:
                 # reframe: a moving crop that keeps the subject in shot
                 cx = an.crop_expr(frames[i]["keys"], p["in"])
-                vf[:2] = [f"crop=w='2*trunc(ih*{target:.5f}/2)':h=ih:"
-                          f"x='max(0,min(iw-ow,({cx})*iw-ow/2))':y=0", f"scale={W}:{H}"]
+                geo = [f"crop=w='2*trunc(ih*{target:.5f}/2)':h=ih:x='max(0,min(iw-ow,({cx})*iw-ow/2))':y=0"]
+                fit = [f"scale={W}:{H}"]
             elif aspect_name in an.ASPECTS and src_aspect < target * 0.999:
-                vf[:2] = [f"crop=w=iw:h='2*trunc(iw/{target:.5f}/2)':y='(ih-oh)*0.4'", f"scale={W}:{H}"]
+                geo = [f"crop=w=iw:h='2*trunc(iw/{target:.5f}/2)':y='(ih-oh)*0.4'"]
+                fit = [f"scale={W}:{H}"]
+            elif abs(src_aspect - target) < 0.01:
+                fit = [f"scale={W}:{H}"]
+            # camera motion: punch-in on jump cuts (cropped from the full-res
+            # source, so it stays sharp) and a slow push-in on longer shots
+            pre, post = ed.zoom_filters(pl["zoom"], pl["push"], span, W, H)
+            vf = geo + pre + fit + post + [f"fps={fps}"]
             if grade:
-                vf.insert(2, grade)
+                vf.append(grade)
             cc = st.color_ff(style.get("color"))
             if cc:
-                vf.insert(-1, cc)  # before the final pixel-format conversion
-            # hold the first/last frame where the source has no handle, plus a spare frame or two
-            vf.insert(-1, f"tpad=start_duration={max(0, pre):.3f}:stop_duration={max(0, post) + 0.1:.3f}"
-                          ":start_mode=clone:stop_mode=clone")
-            z0, z1 = pplan[i]["zoom"]
-            for k, f in enumerate(polish.zoom_filter(z0, z1, W, H, fps, nfr)):
-                vf.insert(-1, f)
-            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{a_src:.3f}", "-t", f"{dur:.3f}",
-                   "-i", str(project.root / m["path"]), "-map", "0:v:0", "-vf", ",".join(vf),
-                   "-frames:v", str(nfr), "-an", "-c:v", "prores_ks", "-profile:v", "0", str(part)]
+                vf.append(cc)
+            if tail:
+                vf.append(f"tpad=stop_mode=clone:stop_duration={tail:.3f}")
+            vf.append("format=yuv420p")
+            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{p['in']:.3f}", "-t", f"{span:.3f}",
+                   "-i", str(project.root / m["path"]),
+                   "-map", "0:v:0", "-vf", ",".join(vf), "-t", f"{span:.3f}", "-an",
+                   "-c:v", "prores_ks", "-profile:v", "0", str(part)]
             _ff_low(cmd)
             parts.append(part)
-            segs[-1].append((part, nfr))
             if progress:
                 progress(weight_parts * (i + 1) / len(edl))
+        # group the pieces into segments that join with a transition
+        segs: list[list[Path]] = [[]]
+        joins: list[tuple[str, float]] = []
+        for i, part in enumerate(parts):
+            if i and eplan[i]["trans"]:
+                segs.append([])
+                joins.append((eplan[i]["trans"], eplan[i]["tdur"]))
+            segs[-1].append(part)
         if end_s:
-            card = _end_card(project, kit, tdp, W, H, fps, end_s, st)
-            if pol["transitions"] != "cut":  # ease into the end card
-                segs.append([(card, round(end_s * fps))])
-                pplan.append({"trans": ("fadeblack", min(0.6, end_s / 3))})
-            else:
-                segs[-1].append((card, round(end_s * fps)))
-        # join: hard cuts inside a segment, transitions between segments
-        inputs, filters = [], []
-        joins = [x["trans"] for x in pplan if x.get("trans")]
+            segs[-1].append(_end_card(project, kit, tdp, W, H, fps, end_s, st))
+        seg_files = []
         for k, seg in enumerate(segs):
-            (tdp / f"seg{k}.txt").write_text("".join(f"file '{pp.name}'\n" for pp, _ in seg))
-            inputs += ["-f", "concat", "-safe", "0", "-i", f"seg{k}.txt"]
-        if len(segs) == 1:
+            lst = tdp / f"seg{k:03d}.txt"
+            lst.write_text("".join(f"file '{x.name}'\n" for x in seg))
+            if len(segs) == 1:
+                seg_files.append(lst)
+                break
+            sf = tdp / f"seg{k:03d}.mov"
+            _ff_low(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst.name, "-c", "copy",
+                     sf.name], cwd=td)
+            seg_files.append(sf)
+        inputs: list[str] = []
+        filters = []
+        if len(seg_files) == 1:
+            inputs += ["-f", "concat", "-safe", "0", "-i", seg_files[0].name]
             chain = "[0:v]"
         else:
-            filters.append(f"[0:v]settb=AVTB,fps={fps}[s0]")
-            acc = sum(n for _, n in segs[0]) / fps
-            prev = "[s0]"
-            for k in range(1, len(segs)):
-                name, d = joins[k - 1]
-                filters.append(f"[{k}:v]settb=AVTB,fps={fps}[i{k}]")
-                filters.append(f"{prev}[i{k}]xfade=transition={name}:duration={d:.3f}:offset={acc - d:.4f}[s{k}]")
-                acc += sum(n for _, n in segs[k]) / fps - d
-                prev = f"[s{k}]"
-            chain = prev
-        n_seg = len(segs)
-        fin = polish.FINISHES[pol["finish"]][1]
-        if fin:
-            filters.append(f"{chain}{fin}[vf]")
-            chain = "[vf]"
+            for sf in seg_files:
+                inputs += ["-i", sf.name]
+            acc = 0.0
+            chain = "[0:v]"
+            for k, (trans, d) in enumerate(joins):
+                acc += _duration(tdp / seg_files[k].name) - (joins[k - 1][1] if k else 0.0)
+                lab = f"[x{k}]"
+                filters.append(f"{chain}[{k + 1}:v]xfade=transition={trans}:duration={d:.3f}:"
+                               f"offset={max(0.0, acc - d):.3f}{lab}")
+                chain = lab
+        n_in = inputs.count("-i")
+        # final pass: logo + captions/titles over the joined cut
         logo_file = None
         if kit and style.get("logo") and (kit.get("logo_light") or kit.get("logo")):
             logo_file = Path(style["kit_dir"]) / (kit.get("logo_light") or kit.get("logo"))
         if logo_file and logo_file.exists():
             inputs += ["-loop", "1", "-i", str(logo_file)]
-            logo_idx = n_seg
             lw = int(W * 0.11)
             corner = kit.get("logo_corner", "top-right")
             mx, my = int(W * 0.035), int(H * 0.05)
             x = f"W-w-{mx}" if "right" in corner else str(mx)
             y = f"H-h-{my}" if "bottom" in corner else str(my)
-            filters.append(f"[{logo_idx}:v]scale={lw}:-1,format=rgba,colorchannelmixer=aa=0.85[lg]")
+            filters.append(f"[{n_in}:v]scale={lw}:-1,format=rgba,colorchannelmixer=aa=0.85[lg]")
             filters.append(f"{chain}[lg]overlay={x}:{y}:shortest=1:enable='lt(t,{total:.3f})'[v1]")
             chain = "[v1]"
+            n_in += 1
         from . import motion
         texts = motion.load_texts(project) if opts.get("texts", True) else []
         if opts.get("captions") or style.get("titles") or texts:
@@ -369,16 +380,16 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
         cmd += _video_encoder(opts["format"], H, opts["quality"])
         if ext == "mp4":
             cmd += ["-movflags", "+faststart"]
-        cmd += ["-r", str(fps), str(out)]
+        cmd += ["-r", str(fps), "-t", f"{total + end_s:.3f}", str(out)]
         _run_progress(cmd, total + end_s,
                       (lambda f: progress(weight_parts + (1 - weight_parts) * f)) if progress else None, cwd=td)
     log(f"exported {out}")
     return out
 
 
-def _ff_low(cmd):
+def _ff_low(cmd, cwd=None):
     from .ingest import low_priority
-    r = subprocess.run(low_priority(cmd), capture_output=True, text=True)
+    r = subprocess.run(low_priority(cmd), capture_output=True, text=True, cwd=cwd)
     if r.returncode != 0:
         raise RuntimeError(r.stderr[-2000:])
 
@@ -411,9 +422,22 @@ def _end_card(project, kit, tdp: Path, W: int, H: int, fps: int, seconds: float,
                f"fontsize={int(H * 0.045)}:x=(w-text_w)/2:y=h*0.7[b2];[b2]{fade},format=yuv420p[v]")
     else:
         fc += f";[b]{fade},format=yuv420p[v]"
-    cmd += ["-filter_complex", fc, "-map", "[v]", "-an", "-c:v", "prores_ks", "-profile:v", "0", "-t", f"{seconds}", str(out)]
+    cmd += ["-filter_complex", fc, "-map", "[v]", "-an", "-c:v", "prores_ks", "-profile:v", "0",
+            "-t", f"{seconds}", str(out)]
     _ff_low(cmd)
     return out
+
+
+def _duration(path: Path) -> float:
+    """Exact length of a rendered file (ffprobe), for transition offsets."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                        str(path)], capture_output=True, text=True)
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        r = subprocess.run(["ffmpeg", "-i", str(path)], capture_output=True, text=True)
+        mt = re.search(r"Duration: (\d+):(\d+):([\d.]+)", r.stderr)
+        return int(mt[1]) * 3600 + int(mt[2]) * 60 + float(mt[3]) if mt else 0.0
 
 
 def project_kit_dir(kit: dict) -> str:

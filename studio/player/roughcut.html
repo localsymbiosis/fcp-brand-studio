@@ -37,6 +37,8 @@
   .track.on { border-color: rgba(179,172,217,.6); }
   .seg3 { display: flex; gap: 3px; } .seg3 button { padding: 2px 8px; font-size: 11px; } .seg3 button.on { border-color: var(--lav); color: var(--text); background: rgba(179,172,217,.13); }
   .seg3 button:disabled { opacity: .35; }
+  #v { transform-origin: 50% 42%; will-change: transform; }
+  #ov-trans { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #000; }
   .crow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
   .crow span.n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ideas { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; } .ideas .chip { cursor: pointer; }
@@ -82,23 +84,6 @@
   #tlspace { height: 164px; min-width: 100%; }
   #tl { display: block; position: sticky; left: 0; height: 164px; cursor: pointer; }
   #ov-motion { position: absolute; inset: 0; overflow: hidden; }
-  #ov-trans { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
-  #ov-trans.film { opacity: 1; background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.45)); }
-  #ov-trans.vignette { opacity: 1; background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.55)); }
-  .stage video { transform-origin: 50% 38%; will-change: transform; }
-  .stage.glow video { filter: brightness(1.04) saturate(1.05) contrast(.97); }
-  .tgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 6px 0 10px; }
-  .tgrid button { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 9px 4px 7px; font-size: 11.5px; }
-  .tgrid button i { width: 34px; height: 20px; border-radius: 3px; background: linear-gradient(90deg, #5d5870 50%, #b3acd9 50%); position: relative; overflow: hidden; }
-  .tgrid button:hover i { animation: tprev 1.1s ease-in-out infinite; }
-  .tgrid button.on { border-color: var(--lav); color: var(--text); background: rgba(179,172,217,.13); }
-  @keyframes tprev { 50% { filter: blur(1.5px); transform: scale(1.08); } }
-  .tgrid i.tp-smart, .tgrid i.tp-dissolve { background: linear-gradient(90deg, #5d5870 25%, #b3acd9 75%); }
-  .tgrid i.tp-dip { background: linear-gradient(90deg, #5d5870 20%, #000 50%, #b3acd9 80%); }
-  .tgrid i.tp-flash { background: linear-gradient(90deg, #5d5870 20%, #fff 50%, #b3acd9 80%); }
-  .tgrid i.tp-whip { background: linear-gradient(100deg, #5d5870 30%, #8b84a8 45%, #a39dc4 55%, #b3acd9 70%); }
-  .tgrid i.tp-zoom { background: radial-gradient(circle, #b3acd9 30%, #5d5870 32%); }
-  .tgrid i.tp-blur::after { content: ""; position: absolute; inset: 0; backdrop-filter: blur(3px); }
   #ov-motion .mo { position: absolute; white-space: pre; line-height: 1.2; font-weight: 700; }
   .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: 6px 0 4px; }
   .presets button { padding: 7px 4px; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -148,7 +133,6 @@
     <button data-panel="transcript" class="on"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h10"/></svg>Transcript</button>
     <button data-panel="brand"><svg viewBox="0 0 24 24"><path d="M12 3l8 5v8l-8 5-8-5V8z"/><path d="M10 9l5 3-5 3z"/></svg>Brand</button>
     <button data-panel="color"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor" stroke="none" opacity=".35"/><circle cx="12" cy="12" r="2.5"/></svg>Color</button>
-    <button data-panel="motion"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="11" height="12" rx="1.5"/><path d="M17 8l4-2v12l-4-2"/><path d="M7 3h10" opacity=".5"/></svg>Motion</button>
     <button data-panel="titles"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg>Titles</button>
     <button data-panel="sound"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Sound</button>
     <button data-panel="notes"><svg viewBox="0 0 24 24"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4"/></svg>Notes</button>
@@ -214,7 +198,7 @@ async function load() {
     try { peaks[id] = await api(BASE + '/api/peaks/' + id); } catch { } }));
   await loadStyle();
   try { SND = await api(BASE + '/api/sound'); } catch { SND = null; }
-  buildPlan();
+  editPlan();
   try { const r = await api(BASE + '/api/texts'); TX = r.texts; TXP = r.presets; } catch { }
   loadMusicPeaks();
   const fm = (SND?.formats || []).filter(f => ARS[f] && f !== '16:9');
@@ -235,13 +219,13 @@ function rebuild() {
   rc.clips.forEach((c, ci) => { if (!c.enabled) return;
     c.pieces.forEach((p, pi) => { const d = p[1] - p[0]; if (d <= 0.02) return;
       seq.push({ci, pi, media: c.media, in: p[0], out: p[1], rec: t}); t += d; }); });
-  total = t; buildPlan();
+  total = t;
   const enabled = rc.clips.filter(c => c.enabled).length, raw = rc.clips.reduce((a, c) => a + (c.end - c.start), 0);
   $('#stats').textContent = `${enabled} of ${rc.clips.length} clips · ${fmt(raw)} → ${fmt(total)}`;
   $('#approve').textContent = rc.approved ? '✓ Approved' : 'Approve rough cut';
   $('#approve').style.color = rc.approved ? 'var(--ok)' : '';
   $('#tlspace').style.width = (Math.ceil(total * scale) + 60) + 'px';
-  sizeTL(); dirty = true;
+  editPlan(); sizeTL(); dirty = true;
 }
 function change(fn) {
   undo.push(JSON.stringify(rc.clips)); if (undo.length > 200) undo.shift();
@@ -335,87 +319,11 @@ async function tick() {
     lastTick = t; dirty = false;
     TC.textContent = fmt(t) + ' / ' + fmt(total);
     SCRUB.style.width = (total ? t / total * 100 : 0) + '%';
-    highlight(); overlays(t); draw(); frameVideo(); polishFx(t); syncMix(t);
+    highlight(); overlays(t); draw(); frameVideo(); camera(t); syncMix(t);
   }
   requestAnimationFrame(tick);
 }
 $('#scrub').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); seekRec((e.clientX - r.left) / r.width * total); };
-
-// --- editor's polish: punch-ins, slow push, transitions (mirrors studio/polish.py) ---
-const TRANS = {cut: 'Hard cut', smart: 'Smart', dissolve: 'Dissolve', dip: 'Dip to black', flash: 'Flash', whip: 'Whip pan', zoom: 'Zoom through', blur: 'Blur'};
-const TRANS_HELP = {cut: 'Straight cuts everywhere', smart: 'Cuts within a thought, a soft dissolve when the story moves on',
-  dissolve: 'Dissolve between every clip', dip: 'Dip through black between clips', flash: 'A quick white flash between clips',
-  whip: 'A fast whip pan between clips', zoom: 'Zoom through into the next clip', blur: 'Blur out and back in between clips'};
-const FINISH = {clean: 'Clean', film: 'Film', vignette: 'Vignette', glow: 'Soft glow'};
-let PL = [];
-function polishSettings() {
-  const S = SND?.sound || {}, st = S.transition_style ?? (S.transitions === 'dip' ? 'dip' : 'smart');
-  return {style: TRANS[st] ? st : 'smart', d: Math.max(.15, Math.min(1.5, +(S.transition_s ?? .4))), jumps: S.smooth_jumps !== false,
-          push: S.push_in !== false, audio: S.smooth_audio !== false, finish: FINISH[S.finish] ? S.finish : 'clean'};
-}
-function buildPlan() {
-  const o = polishSettings(), hasQ = (rc?.questions || []).length > 0; let level = 0;
-  PL = seq.map((p, i) => {
-    const dur = p.out - p.in; let tr = null, jump = false;
-    if (i) { const q = seq[i - 1], same = q.media === p.media, gap = p.in - q.out;
-      if (o.style !== 'cut' && q.ci !== p.ci) {
-        if (o.style === 'smart') { if (hasQ ? rc.clips[p.ci].question_id !== rc.clips[q.ci].question_id : same && Math.abs(gap) > 20) tr = 'smart'; }
-        else tr = o.style; }
-      if (tr) { const d = Math.min(o.d, .45 * dur, .45 * (q.out - q.in)); tr = d >= .12 ? {k: tr, d} : null; }
-      if (!tr && same && (gap > .08 || gap < -.01)) jump = true; }
-    if (tr || i === 0 || (!jump && seq[i - 1].media !== p.media)) level = 0; else if (jump && o.jumps) level = 1 - level;
-    const z0 = level ? 1.1 : 1, z1 = o.push && dur >= 3.5 ? z0 + Math.min(.045, .008 * dur) : z0;
-    return {z0, z1, tr, jump}; });
-  const st = $('#stage'); if (st) st.classList.toggle('glow', o.finish === 'glow');
-  const ov = $('#ov-trans'); if (ov) ov.className = o.finish === 'film' || o.finish === 'vignette' ? o.finish : '';
-  dirty = true;
-}
-function polishFx(t) {
-  const s = seq[cur], pl = PL[cur]; if (!s || !pl) { v.style.transform = v.style.filter = ''; return; }
-  const u = Math.max(0, Math.min(1, (v.currentTime - s.in) / Math.max(.01, s.out - s.in)));
-  let z = pl.z0 + (pl.z1 - pl.z0) * u, tx = 0, blur = 0, dim = 0, flash = 0;
-  // the transition nearest the playhead: into this piece, or into the next one
-  for (const k of [cur, cur + 1]) { const P = PL[k]; if (!P?.tr) continue;
-    const T = seq[k].rec, h = P.tr.d / 2; if (t < T - h || t > T + h) continue;
-    const f = (t - (T - h)) / P.tr.d, bell = Math.sin(Math.PI * f);
-    switch (P.tr.k) {
-      case 'smart': case 'dissolve': dim = .45 * bell; blur = 2 * bell; break;
-      case 'dip': dim = bell; break;
-      case 'flash': flash = bell; break;
-      case 'whip': blur = 14 * bell; tx = (f < .5 ? -f * 2 : (1 - f) * 2) * 22; break;
-      case 'zoom': z *= 1 + .35 * bell; blur = 6 * bell; break;
-      case 'blur': blur = 18 * bell; break; } }
-  v.style.transform = (z !== 1 || tx) ? `translateX(${tx}%) scale(${z.toFixed(4)})` : '';
-  v.style.filter = blur > .05 ? `blur(${blur.toFixed(1)}px)` : '';
-  const ov = $('#ov-trans');
-  if (dim || flash) { ov.style.background = flash ? '#fff' : '#000'; ov.style.opacity = Math.max(dim, flash); ov.dataset.t = 1; }
-  else if (ov.dataset.t) { ov.style.background = ov.style.opacity = ''; delete ov.dataset.t; }
-}
-function renderMotion() {
-  $('#ph').innerHTML = `<h2>Motion</h2><p class="help">How your cut joins up. These play in the preview and are built into the export.</p>`;
-  const box = $('#pb'), o = polishSettings();
-  if (!SND) { box.innerHTML = '<p class="faint">Motion settings are unavailable.</p>'; return; }
-  const jumps = PL.filter(p => p.jump).length, trs = PL.filter(p => p.tr).length;
-  box.innerHTML = `
-    <label class="f">Transitions</label>
-    <div class="tgrid">${Object.entries(TRANS).map(([k, l]) => `<button data-tr="${k}" class="${o.style === k ? 'on' : ''}" title="${esc(TRANS_HELP[k])}"><i class="tp-${k}"></i>${esc(l)}</button>`).join('')}</div>
-    <p class="help" style="margin:-4px 0 10px">${esc(TRANS_HELP[o.style])}. ${trs ? `${trs} in this cut.` : ''}</p>
-    ${o.style !== 'cut' ? `<div class="sl">Length<input type="range" min="0.15" max="1.2" step="0.05" value="${o.d}" id="tlen"><b>${o.d.toFixed(2)} s</b></div>` : ''}
-    <label class="f" style="margin-top:16px">Camera moves</label>
-    <div class="trow"><span title="Jump cuts inside one shot alternate between a wide and a closer framing, so they look like a second camera">Hide jump cuts with punch-ins${jumps ? ` <span class="faint">(${jumps})</span>` : ''}</span><span class="toggle ${o.jumps ? 'on' : ''}" data-tg="smooth_jumps"></span></div>
-    <div class="trow"><span title="Long shots ease slowly closer so they never feel static">Slow push-in on long shots</span><span class="toggle ${o.push ? 'on' : ''}" data-tg="push_in"></span></div>
-    <label class="f" style="margin-top:16px">Sound at the cuts</label>
-    <div class="trow"><span title="Short crossfades at every cut; room sound carries a moment past clip changes (L-cut) and the next line leads in slightly (J-cut)">Smooth audio (crossfades, J and L cuts)</span><span class="toggle ${o.audio ? 'on' : ''}" data-tg="smooth_audio"></span></div>
-    <label class="f" style="margin-top:16px">Finish</label>
-    <div class="seg3" id="finish">${Object.entries(FINISH).map(([k, l]) => `<button data-v="${k}" class="${o.finish === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <p class="help" style="margin-top:12px">The picks in the Transcript panel already skip false starts, repeated takes and trailing half-sentences. Rebuild the rough cut from Home to re-pick with these rules.</p>`;
-  const save = async p => { await saveSound(p); buildPlan(); renderMotion(); };
-  $$('[data-tr]').forEach(b => b.onclick = async () => { await save({transition_style: b.dataset.tr});
-    const i = PL.findIndex(p => p.tr); if (i > 0) { seekRec(Math.max(0, seq[i].rec - 1.2)); if (!playing) togglePlay(); } });
-  const tl = $('#tlen'); if (tl) { tl.oninput = () => tl.nextElementSibling.textContent = (+tl.value).toFixed(2) + ' s'; tl.onchange = () => save({transition_s: +tl.value}); }
-  $$('[data-tg]').forEach(b => b.onclick = () => save({[b.dataset.tg]: !b.classList.contains('on')}));
-  $$('#finish button').forEach(b => b.onclick = () => save({finish: b.dataset.v}));
-}
 
 // --- brand look on the preview ---------------------------------------------
 let bypass = false;
@@ -433,7 +341,7 @@ function applyColor() {
   ['ccr', 'ccg', 'ccb'].forEach((id, i) => { const f = document.getElementById(id);
     f.setAttribute('amplitude', p[i].A); f.setAttribute('exponent', p[i].E); f.setAttribute('offset', p[i].O); });
   document.getElementById('ccs').setAttribute('values', c.saturation ?? 1);
-  v.style.filter = bypass ? 'none' : ((GRADES[STYLE?.grade_used]?.css || '') + ' url(#cc)').trim();
+  v.style.filter = bypass ? 'none' : ((GRADES[STYLE?.grade_used]?.css || '') + ' url(#cc)').trim(); camBlur = '';
 }
 function applyLook() {
   const k = STYLE?.kit_data;
@@ -457,6 +365,51 @@ function applyLook() {
   C.dataset.box = cap.style === 'box' ? 1 : ''; C.dataset.upper = cap.uppercase ? 1 : ''; C.dataset.hl = cap.highlight ? 1 : '';
   C._c = c; lastCap = null; dirty = true;
 }
+// --- camera motion & transitions (mirrors studio/edit.py plan) ---------------
+let PLAN = [];
+function editPlan() {
+  const L = SND?.look; PLAN = []; if (!L) return;
+  let zoom = 1;
+  seq.forEach((s, i) => {
+    const c = rc.clips[s.ci] || {}, d = s.out - s.in; let kind = 'start';
+    if (i) { const q = seq[i - 1], pc = rc.clips[q.ci] || {};
+      if ((c.question_id || null) !== (pc.question_id || null) && c.kind === 'answer') kind = 'section';
+      else if (q.media !== s.media) kind = 'camera';
+      else kind = q.ci === s.ci ? 'jump' : 'clip';
+      if ((kind === 'jump' || kind === 'clip') && Math.abs(s.in - q.out) < 0.08) kind = 'continuous'; }
+    let trans = null, tdur = 0;
+    if ((kind === 'section' || kind === 'camera') && L.xfade) {
+      const pl = seq[i - 1].out - seq[i - 1].in; tdur = Math.min(L.dur, d * 0.45, Math.max(0.1, pl * 0.6));
+      if (tdur >= 0.1) trans = L.transition; else tdur = 0; }
+    if (kind === 'start' || kind === 'section' || kind === 'camera') zoom = 1;
+    else if ((kind === 'jump' || kind === 'clip') && L.punch > 1.001) zoom = zoom === 1 ? L.punch : 1;
+    PLAN.push({zoom, push: d >= 2 ? L.push : 0, trans, tdur});
+  });
+}
+const TR = $('#ov-trans');
+let camBlur = '';
+function camera(t) {
+  const pl = PLAN[cur], s = seq[cur];
+  let z = 1, op = 0, blur = 0, dx = 0;
+  if (pl && s && !bypass) {
+    const d = s.out - s.in, k = Math.max(0, Math.min(1, (t - s.rec) / Math.max(0.01, d)));
+    z = pl.zoom * (1 + pl.push * k);
+    // a transition straddles the cut: the end of one piece and the start of the next
+    const nx = PLAN[cur + 1], into = pl.trans ? (t - s.rec) / pl.tdur : 9, out = nx?.trans ? (s.rec + d - t) / nx.tdur : 9;
+    const tr = into < 1 ? pl.trans : out < 1 ? nx.trans : null, f = tr ? Math.max(0, 1 - Math.min(into, out)) : 0;
+    if (tr === 'flash') { TR.style.background = '#fff'; op = f * 0.9; }
+    else if (tr === 'dip') { TR.style.background = '#000'; op = f; }
+    else if (tr === 'whip' || tr === 'slide') { blur = 10 * f; dx = (into < 1 ? 1 : -1) * 6 * f; }
+    else if (tr === 'zoom') { z *= 1 + 0.25 * f; blur = 3 * f; }
+    else if (tr === 'blur') blur = 12 * f;
+    else if (tr) { TR.style.background = '#000'; op = f * 0.45; }  // dissolve: a soft dip stands in for the blend
+  }
+  v.style.transform = (z > 1.0005 || dx) ? `translateX(${dx}%) scale(${z.toFixed(4)})` : '';
+  const nb = blur > 0.2 ? ` blur(${blur.toFixed(1)}px)` : '';
+  if (nb !== camBlur) { const base = camBlur ? v.style.filter.replace(camBlur, '') : v.style.filter; v.style.filter = (base + nb).trim(); camBlur = nb; }
+  TR.style.opacity = op.toFixed(3);
+}
+
 let lastCap = null, lastTitle = null;
 function overlays(t) {
   const C = $('#ov-cap');
@@ -487,7 +440,6 @@ function showPanel(name) {
   } else if (name === 'brand') renderBrand();
   else if (name === 'sound') renderSound();
   else if (name === 'titles') renderTitles();
-  else if (name === 'motion') renderMotion();
   else if (name === 'color') renderColor();
   else renderNotes();
 }
@@ -699,8 +651,17 @@ function renderSound() {
     <div style="display:flex;gap:6px;margin:14px 0 4px"><input id="mq" type="text" value="${esc(S.query || SND.query || '')}" placeholder="Describe the music"><button id="mgo">Search</button></div>
     <div id="mres">${(S.suggestions || []).filter(x => !t || x.id !== t.id).map(x => trackRow(x, false)).join('')}</div>
 
-    <label class="f" style="margin-top:20px">Transitions</label>
-    <div class="trow"><span>Between shots: <b>${esc(TRANS[polishSettings().style])}</b></span><button class="ghost" id="tomotion">Change in Motion →</button></div>
+    <label class="f" style="margin-top:20px">Editing style</label>
+    ${(() => { const L = SND?.look || {}, es = S.edit_style && S.edit_style !== 'auto' ? S.edit_style : 'auto';
+      const trs = SND?.transition_labels || {}, ml = SND?.motion_labels || {}, cur = S.transitions || 'auto';
+      return `<div class="trow"><span>Pacing</span><span class="seg3" id="estyle">${[['auto', 'Auto · ' + ((SND?.styles || {})[SND?.auto_style] || '')], ...Object.entries(SND?.styles || {})].map(([k, l]) =>
+        `<button data-v="${k}" class="${es === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</span></div>
+    <div class="trow"><span>Between shots</span><select id="trans" style="width:auto;padding:4px 30px 4px 8px;font-size:12px">${Object.entries(trs).map(([k, l]) =>
+        `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(l)}${k === 'auto' ? ' · ' + esc(trs[L.transition] || '') : ''}</option>`).join('')}</select></div>
+    ${L.transition !== 'cut' ? `<div class="sl">Length<input type="range" min="0.15" max="1.5" step="0.05" value="${L.dur || 0.4}" id="tlen"><b>${(+L.dur || 0.4).toFixed(2)} s</b></div>` : ''}
+    <div class="trow"><span>Camera motion</span><span class="seg3" id="cmotion">${Object.entries(ml).map(([k, l]) =>
+        `<button data-v="${k}" class="${(S.motion || 'auto') === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</span></div>
+    <p class="help">Transitions play where the camera or the topic changes. Jump cuts inside an answer get a punch-in instead, which hides the cut${L.push ? ', and longer shots drift slowly in' : ''}. The preview shows the motion live and sketches the transitions; the export renders them in full.</p>`; })()}
     <div class="trow"><span>Whoosh at each new question</span><span class="toggle ${S.whoosh ? 'on' : ''}" id="whoosh"></span></div>
 
     <label class="f" style="margin-top:20px">Clip audio</label>
@@ -747,7 +708,12 @@ function renderSound() {
   $$('#every button').forEach(b => b.onclick = async () => { await saveSound({snap_every: +b.dataset.v}); if (t) $('#snap').click(); renderSound(); });
   $$('#dflt button').forEach(b => b.onclick = async () => { await saveSound({default_audio: b.dataset.v}); await reloadSound(); });
   bindMixer();
-  $('#tomotion').onclick = () => showPanel('motion');
+  const relook = async p => { await saveSound(p); await reloadSound(); editPlan(); dirty = true; };
+  $('#trans').onchange = e => relook({transitions: e.target.value});
+  $$('#estyle button').forEach(b => b.onclick = () => relook({edit_style: b.dataset.v}));
+  $$('#cmotion button').forEach(b => b.onclick = () => relook({motion: b.dataset.v}));
+  const tl = $('#tlen'); if (tl) { tl.oninput = () => tl.nextElementSibling.textContent = (+tl.value).toFixed(2) + ' s';
+    tl.onchange = () => relook({transition_s: +tl.value}); }
   $('#whoosh').onclick = async e => { const on = !e.target.classList.contains('on'); e.target.classList.toggle('on', on);
     const j = await waitJob((await api(BASE + '/api/sound/whoosh', {on})).job);
     if (j.status === 'error') toast(j.error); await reloadSound(); mixChanged(); };
@@ -888,17 +854,15 @@ function moHTML(x, u, W, H) {
       pre = [[x0, y0, 'top', 'left'], [x1 - arm, y0, 'top', 'right'], [x0, y1 - arm, 'bottom', 'left'], [x1 - arm, y1 - arm, 'bottom', 'right']].map(([sx, sy, b1, b2]) =>
         `<div class="mo" style="left:${mv(sx, cx)}px;top:${mv(sy, cy)}px;width:${arm}px;height:${arm}px;box-sizing:border-box;border-${b1}:${th}px solid ${c.accent};border-${b2}:${th}px solid ${c.accent};opacity:${out * Math.min(1, u / .15)}"></div>`).join('');
       op *= Math.min(1, Math.max(0, (u - .2) / .36)); break; }
-    case 'kinetic': { const ws = text.split(/\s+/); inner = ws.map((wd, i) => { const v = u - i * .14, sc = v < 0 ? .4 : v < .15 ? .4 + .78 * ease(v / .15) : 1.18 - .18 * ease((v - .15) / .11);
-      return `<span style="display:inline-block;opacity:${v >= 0 ? 1 : 0};transform:scale(${sc.toFixed(3)});${i === ws.length - 1 && ws.length > 1 ? 'color:' + c.accent : ''}">${esc(wd)}</span>`; }).join(' '); break; }
-    case 'highlight': { const pad = sz * .25, f = ease(Math.max(0, u - .15) / .5);
-      pre = `<div class="mo" style="left:${left - pad}px;top:${L.y + sz * .55}px;width:${(w + pad * 2) * f}px;height:${sz * .6}px;background:${c.accent};opacity:${.81 * out}"></div>`;
-      op *= ease(u / .25); break; }
-    case 'rise': { const f = ease(u / .52); tf += ` translateY(${sz * 1.3 * (1 - f)}px)`;
-      css = `clip-path:inset(-10% -50% ${(sz * 1.3 * (1 - f)).toFixed(1)}px -50%);`; break; }
     case 'wipe': { const f = Math.pow(Math.min(1, u / .65), .6), r = (w + 2 * sz) * f - sz;
       css = `clip-path:inset(-50% calc(100% - ${Math.max(0, r)}px) -50% 0);`; tf = 'none';
       if (u < .65) pre = `<div class="mo" style="left:${left - sz + (w + 2 * sz) * u / .65}px;top:${L.y}px;width:${Math.max(2, sz * .08)}px;height:${sz * 1.2}px;background:${c.accent}"></div>`;
       break; }
+    case 'rise': tf += ` translateY(${sz * .55 * (1 - ease(u / .52))}px)`;
+      inner = text.split(/\s+/).map((wd, i) => `<span style="opacity:${Math.min(1, Math.max(0, (u - i * .08) / .26))}">${esc(wd)}</span>`).join(' '); break;
+    case 'focus': { const e = ease(u / .65); tf += ` scale(${1.08 - .08 * e})`; css = `filter:blur(${(12 * (1 - e) / 3).toFixed(2)}px);`; op *= Math.min(1, u / .65); break; }
+    case 'underline': op *= ease(u / .3);
+      pre = `<div class="mo" style="left:${left}px;top:${L.y + sz * 1.18}px;width:${w * ease((u - .12) / .5)}px;height:${Math.max(3, sz * .09)}px;background:${c.accent};opacity:${out}"></div>`; break;
   }
   const fg = x.color === 'accent' ? c.accent : c.text;
   const main = `<div class="mo" style="left:${x.preset === 'wipe' ? left : L.x}px;top:${L.y}px;transform:${tf};font-family:${esc(font)};font-size:${sz}px;color:${fg};opacity:${op};text-shadow:0 1px ${sz / 22}px rgba(0,0,0,.5);${css}">${inner}</div>`;
