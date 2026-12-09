@@ -334,6 +334,8 @@ def plan(edl: list[dict], clips: dict, look: dict) -> list[dict]:
                 kind = "clip"
             if kind in ("jump", "clip") and abs(p["in"] - q["out"]) < 0.08:
                 kind = "continuous"  # no visible cut: same frame continues
+            elif kind == "clip" and not c.get("question_id") and abs(p["in"] - q["out"]) > 20:
+                kind = "section"  # a big jump through the take: the story moves on
         trans, tdur = None, 0.0
         if kind in ("section", "camera") and look["xfade"]:
             prev_len = edl[i - 1]["out"] - edl[i - 1]["in"]
@@ -362,3 +364,91 @@ def zoom_filters(z: float, push: float, dur: float, W: int, H: int) -> tuple[lis
         post.append(f"scale=w='2*trunc({W}*(1+{push:.4f}*min(t/{dur:.3f},1))/2)':h=-2:eval=frame:flags=bicubic")
         post.append(f"crop={W}:{H}:x='(iw-ow)/2':y='(ih-oh)*0.42'")
     return pre, post
+
+
+# --- added in the merged pass: sentence retakes, trailing fragments, hooks -------
+
+ENDS = (".", "!", "?")
+HOOKS = {"you", "your", "never", "always", "secret", "mistake", "mistakes", "best", "worst", "why",
+         "how", "most", "first", "biggest", "actually", "truth", "problem", "favourite", "favorite"}
+
+
+def sentences(words: list[dict], pause_s: float = 0.7) -> list[tuple[int, int]]:
+    """[i0, i1) word ranges of sentences: punctuation or a long pause ends one."""
+    out, a = [], 0
+    for i in range(1, len(words) + 1):
+        if i == len(words) or words[i - 1]["w"].rstrip().endswith(ENDS) or words[i]["s"] - words[i - 1]["e"] >= pause_s:
+            out.append((a, i))
+            a = i
+    return [x for x in out if x[1] > x[0]]
+
+
+def mark_retakes(words: list[dict]) -> int:
+    """A whole line said again: "We started in. We started in 2019 with two
+    people." When a sentence's opening is repeated by one of the next two
+    sentences, drop the earlier take (marked 'restart') and keep the later."""
+    sents = sentences(words)
+    toks = [[_n(w["w"]) for w in words[a:b] if _n(w["w"])] for a, b in sents]
+    n = 0
+    for k, (a, b) in enumerate(sents):
+        t = toks[k]
+        if len(t) < 2 or all(w.get("filler") for w in words[a:b]):
+            continue
+        for j in (k + 1, k + 2):
+            if j >= len(sents) or len(toks[j]) < 2:
+                continue
+            head = t[:8]
+            other = toks[j][:len(head)]
+            if (len(head) >= 3 or len(toks[j]) > len(t)) and len(toks[j]) >= len(t) * 0.6 \
+                    and difflib.SequenceMatcher(None, head, other).ratio() >= 0.75:
+                for w in words[a:b]:
+                    w.setdefault("filler", "restart")
+                n += 1
+                break
+    return n
+
+
+def trim_fragment(words: list[dict]) -> None:
+    """End on a finished sentence when the clip trails off mid-thought
+    ("... people loved it. And then we kind of")."""
+    live = [w for w in words if not w.get("filler")]
+    if len(live) < 10 or live[-1]["w"].rstrip().endswith(ENDS):
+        return
+    ends = [i for i, w in enumerate(live) if w["w"].rstrip().endswith(ENDS)]
+    if ends and ends[-1] >= len(live) * 0.5 and len(live) - 1 - ends[-1] <= 12:
+        for w in live[ends[-1] + 1:]:
+            w["filler"] = "tail"
+
+
+def hook(words: list[dict]) -> float:
+    """1.0 when the opening line grabs: a number, 'you', stakes or contrast."""
+    head = [_n(w["w"]) for w in words if not w.get("filler")][:14]
+    return 1.0 if any(t.isdigit() or t in HOOKS for t in head) else 0.0
+
+
+# --- J and L cuts in the dialogue ---------------------------------------------------
+
+J_LEAD = 0.08   # the next line's sound starts this early at a clip change
+L_TAIL = 0.25   # the outgoing room sound runs on this long under the next shot
+
+
+def word_room(words: list[dict], t_in: float, t_out: float) -> tuple[float, float]:
+    """Free source time before t_in and after t_out that holds no word, so an
+    audio handle can't pull a removed 'um' or the next sentence back in."""
+    before = after = 10.0
+    for w in words:
+        if w["e"] <= t_in + 0.01:
+            before = min(before, t_in - w["e"])
+        if w["s"] >= t_out - 0.01:
+            after = min(after, w["s"] - t_out)
+    return max(0.0, before - 0.02), max(0.0, after - 0.02)
+
+
+# --- finishing looks ------------------------------------------------------------------
+
+FINISHES = {  # key: (label, ffmpeg chain on the joined picture)
+    "clean": ("Clean", ""),
+    "film": ("Film", "noise=c0s=7:c0f=t+u,vignette=angle=PI/5"),
+    "vignette": ("Vignette", "vignette=angle=PI/4.5"),
+    "glow": ("Soft glow", "split[g0][g1];[g1]gblur=sigma=14[g2];[g0][g2]blend=all_mode=screen:all_opacity=0.22"),
+}

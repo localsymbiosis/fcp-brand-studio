@@ -135,3 +135,63 @@ def test_render_with_motion_transitions_and_crossfaded_dialogue(tmp_path):
 def test_refine_keeps_deliberate_cuts():
     words = [{"w": "I", "s": 1.0, "e": 1.09, "filler": "repeat"}]
     assert edit.refine_pieces([[0, 0.98], [1.1, 3]], words) == [[0, 0.98], [1.1, 3]]
+
+
+def test_whole_line_retake_keeps_the_later_take():
+    ws = W("We started in. We started in twenty nineteen with two people.")
+    assert edit.mark_retakes(ws) == 1
+    assert " ".join(w["w"] for w in ws if not w.get("filler")) == "We started in twenty nineteen with two people."
+
+
+def test_trailing_fragment_trimmed_and_hook():
+    ws = W("The team grew fast because people loved it. And then we kind of")
+    edit.trim_fragment(ws)
+    assert cut(ws) == ["And", "then", "we", "kind", "of"]
+    assert edit.hook(W("You never need three tools")) == 1.0 and edit.hook(W("the team grew")) == 0.0
+
+
+def test_word_room_keeps_handles_off_removed_words():
+    words = [{"w": "um", "s": 4.9, "e": 5.3}, {"w": "next", "s": 10.1, "e": 10.4}]
+    before, after = edit.word_room(words, 6.0, 8.0)
+    assert before == pytest.approx(0.68) and after == pytest.approx(2.08)
+
+
+def test_big_jump_through_a_take_is_a_new_section():
+    a = {"id": "a"}
+    edl = [{"clip": "c1", "media": a, "in": 0, "out": 5, "rec_in": 0, "rec_out": 5},
+           {"clip": "c2", "media": a, "in": 40, "out": 45, "rec_in": 5, "rec_out": 10}]
+    clips = {"c1": {"kind": "unmatched"}, "c2": {"kind": "unmatched"}}
+    pl = edit.plan(edl, clips, edit.resolve({"transitions": "dissolve"}))
+    assert pl[1]["kind"] == "section" and pl[1]["trans"] == "fade"
+
+
+def test_jl_cuts_finish_and_length(tmp_path):
+    from studio import music, render
+    p = Project.init(tmp_path / "proj")
+    raw = p.root / "raw"
+    raw.mkdir(exist_ok=True)
+    for name, src in (("a", "testsrc2"), ("b", "smptebars")):
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"{src}=s=640x360:r=30:d=8",
+                        "-f", "lavfi", "-i", "sine=f=330:d=8", "-shortest", "-c:v", "libx264", "-c:a", "aac",
+                        str(raw / f"{name}.mp4")], check=True)
+    media = [{"id": n, "path": f"raw/{n}.mp4", "role": "raw", "kind": "video", "duration": 8, "width": 640,
+              "height": 360, "fps": 30, "has_audio": True} for n in ("a", "b")]
+    p.write_json(p.media_index_path, media)
+    wds = W("one two three four five six seven eight.")
+    clips = [{"id": "c1", "media": "a", "kind": "answer", "question_id": "Q1", "enabled": True,
+              "words": wds, "pieces": [[0.5, 2.5], [3.0, 5.0]], "start": 0, "end": 5},
+             {"id": "c2", "media": "b", "kind": "answer", "question_id": "Q2", "enabled": True,
+              "words": wds, "pieces": [[1.0, 4.0]], "start": 0, "end": 5}]
+    rc = {"clips": clips, "questions": [], "approved": True}
+    p.write_json(p.roughcut_path, rc)
+    p.write_json(p.work / "sound.json", {"transitions": "dip", "finish": "film", "smooth_audio": True})
+    edl = render.edit_list(p, rc)
+    mix = music.build_mix(p, edl, rc, music.load_sound(p), tmp_path / "mix.wav", final=False)
+    with wave.open(str(mix)) as w:
+        assert abs(w.getnframes() / w.getframerate() - 7.0) < 0.05
+    style = {"captions": False, "titles": False, "logo": False, "end_card": False, "grade_used": "natural",
+             "kit_data": None}
+    out = render.render_final(p, style, {"resolution": "720", "captions": False}, log=lambda *_: None)
+    dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                                str(out)], capture_output=True, text=True).stdout)
+    assert abs(dur - 7.0) < 0.15

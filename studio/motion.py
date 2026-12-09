@@ -25,6 +25,8 @@ PRESETS = {
     "rise": "Word rise",
     "focus": "Focus pull",
     "underline": "Underline",
+    "kinetic": "Kinetic slam",
+    "highlight": "Marker highlight",
 }
 POSITIONS = ["upper-left", "upper-right", "center", "lower-left", "lower-center", "lower-right"]
 SIZES = {"s": 3.4, "m": 4.8, "l": 6.8, "xl": 9.5}  # % of the frame's short side
@@ -217,6 +219,24 @@ def ass_events(texts: list[dict], kit: dict, W: int, H: int) -> list[str]:
                          f"\\t(0,650,0.6,\\clip({left - size:.0f},0,{r:.0f},{H}))\\fad(0,{out})}}{_e(text)}")
             add(5, a, a + 0.65, f"{{\\an7\\move({left - size:.0f},{y:.0f},{r:.0f},{y:.0f})\\1c{acc}\\bord0\\shad0"
                                 f"\\p1}}{_rect(max(2, size * 0.08), size * 1.2)}")
+        elif p == "kinetic":
+            # words slam in one after another with an overshoot; the last word in the accent colour
+            parts, words = [], text.split()
+            for i, word in enumerate(words):
+                t0 = i * 140
+                colr = f"\\1c{acc}" if i == len(words) - 1 and len(words) > 1 else ""
+                parts.append(f"{{\\alpha&HFF&\\fscx40\\fscy40{colr}\\t({t0},{t0 + 1},\\alpha&H00&)"
+                             f"\\t({t0},{t0 + 150},\\fscx118\\fscy118)\\t({t0 + 150},{t0 + 260},\\fscx100\\fscy100)}}"
+                             f"{_e(word)} ")
+            add(4, a, b, f"{{{base}{pos}\\fad(0,{out})}}{''.join(parts).rstrip()}")
+        elif p == "highlight":
+            # a marker stroke sweeps across behind the lower half of the words
+            pad = size * 0.25
+            hx, hy, hw, hh = left - pad, y + size * 0.55, w + pad * 2, size * 0.6
+            add(3, a, b, f"{{\\an7\\pos({hx:.0f},{hy:.0f})\\1c{acc}\\1a&H30&\\bord0\\shad0"
+                         f"\\clip({hx:.0f},0,{hx:.0f},{H})\\t(150,650,0.7,\\clip({hx:.0f},0,{hx + hw:.0f},{H}))"
+                         f"\\fad(0,{out})\\p1}}{_rect(hw, hh)}")
+            add(4, a, b, f"{{{base}{pos}\\fad(250,{out})}}{_e(text)}")
         elif p == "rise":  # the line drifts up into place while its words fade in one by one
             parts = []
             for i, word in enumerate(text.split()):

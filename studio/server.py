@@ -595,7 +595,8 @@ def sound_state(p: Project) -> dict:
             "query": snd.get("query") or music.music_query(p.brief),
             "look": edit.resolve(snd, p.brief), "auto_style": edit.auto_style(p.brief),
             "styles": {k: v["label"] for k, v in edit.STYLES.items()},
-            "transition_labels": edit.TRANSITION_LABELS, "motion_labels": edit.MOTION_LABELS}
+            "transition_labels": edit.TRANSITION_LABELS, "motion_labels": edit.MOTION_LABELS,
+            "finishes": {k: v[0] for k, v in edit.FINISHES.items()}}
 
 
 def serve(project: Project, port: int = 8765, open_browser: bool = True) -> ThreadingHTTPServer:

@@ -204,6 +204,7 @@ def score_clip(c: dict) -> float:
     bonus = min(0.3, 0.15 * len(c.get("objectives") or []))
     whole = edit.completeness(ws)
     delivery = edit.pace(ws, dur)
+    bonus += 0.05 * edit.hook(ws) * fluency  # a strong opening line, if it's delivered cleanly
     return round(0.3 * fluency + 0.15 * conf + 0.35 * length + 0.12 * whole + 0.08 * delivery + bonus, 3)
 
 
@@ -299,6 +300,8 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
                 expanded += [(kind, None, a, b) for a, b in chunk_span(words, i0, i1)]
             else:
                 expanded.append((kind, qid, i0, i1))
+        if cfg.get("remove_fillers", True):
+            edit.mark_retakes(words)
         energy = edit.energy_for(project, m, media_all) if cfg.get("clean_cuts", True) else None
         last_q = None
         for kind, qid, i0, i1 in expanded:
@@ -311,6 +314,7 @@ def parse(project: Project, order: str | None = None, log=print) -> dict:
                 continue
             if kind != "question" and cfg.get("remove_fillers", True):
                 edit.mark_edit_words(ws)
+                edit.trim_fragment(ws)
             s0 = ws[0]["s"]
             s1 = ws[-1]["e"]
             text = " ".join(w["w"] for w in ws)

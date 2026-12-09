@@ -336,6 +336,10 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
                                f"offset={max(0.0, acc - d):.3f}{lab}")
                 chain = lab
         n_in = inputs.count("-i")
+        fin = ed.FINISHES.get(sound.get("finish") or "clean", ("", ""))[1] if opts.get("finish", True) else ""
+        if fin:  # finishing look over the whole picture (grain, vignette, glow)
+            filters.append(f"{chain}{fin}[fin]")
+            chain = "[fin]"
         # final pass: logo + captions/titles over the joined cut
         logo_file = None
         if kit and style.get("logo") and (kit.get("logo_light") or kit.get("logo")):

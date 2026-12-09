@@ -38,6 +38,10 @@
   .seg3 { display: flex; gap: 3px; } .seg3 button { padding: 2px 8px; font-size: 11px; } .seg3 button.on { border-color: var(--lav); color: var(--text); background: rgba(179,172,217,.13); }
   .seg3 button:disabled { opacity: .35; }
   #v { transform-origin: 50% 42%; will-change: transform; }
+  #ov-fin { position: absolute; inset: 0; pointer-events: none; }
+  #ov-fin.film { background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.45)); }
+  #ov-fin.vignette { background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.55)); }
+  .stage.glow #v { filter: brightness(1.04) saturate(1.05) contrast(.97); }
   #ov-trans { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #000; }
   .crow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
   .crow span.n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -133,13 +137,14 @@
     <button data-panel="transcript" class="on"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h10"/></svg>Transcript</button>
     <button data-panel="brand"><svg viewBox="0 0 24 24"><path d="M12 3l8 5v8l-8 5-8-5V8z"/><path d="M10 9l5 3-5 3z"/></svg>Brand</button>
     <button data-panel="color"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor" stroke="none" opacity=".35"/><circle cx="12" cy="12" r="2.5"/></svg>Color</button>
+    <button data-panel="motion"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="11" height="12" rx="1.5"/><path d="M17 8l4-2v12l-4-2"/></svg>Motion</button>
     <button data-panel="titles"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg>Titles</button>
     <button data-panel="sound"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Sound</button>
     <button data-panel="notes"><svg viewBox="0 0 24 24"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4"/></svg>Notes</button>
   </nav>
   <section class="center">
     <div class="viewer" id="viewer">
-      <div class="stage" id="stage"><video id="v" playsinline preload="auto"></video><img class="ov-logo" id="ov-logo" alt=""><div class="ov-title" id="ov-title"></div><div class="ov-cap" id="ov-cap"></div><div id="ov-motion"></div><div id="ov-trans"></div></div>
+      <div class="stage" id="stage"><video id="v" playsinline preload="auto"></video><img class="ov-logo" id="ov-logo" alt=""><div class="ov-title" id="ov-title"></div><div class="ov-cap" id="ov-cap"></div><div id="ov-motion"></div><div id="ov-fin"></div><div id="ov-trans"></div></div>
     </div>
     <div class="transport">
       <button class="play primary" id="play" title="Play / pause (space)">▶</button>
@@ -198,7 +203,7 @@ async function load() {
     try { peaks[id] = await api(BASE + '/api/peaks/' + id); } catch { } }));
   await loadStyle();
   try { SND = await api(BASE + '/api/sound'); } catch { SND = null; }
-  editPlan();
+  editPlan(); finishLook();
   try { const r = await api(BASE + '/api/texts'); TX = r.texts; TXP = r.presets; } catch { }
   loadMusicPeaks();
   const fm = (SND?.formats || []).filter(f => ARS[f] && f !== '16:9');
@@ -365,6 +370,41 @@ function applyLook() {
   C.dataset.box = cap.style === 'box' ? 1 : ''; C.dataset.upper = cap.uppercase ? 1 : ''; C.dataset.hl = cap.highlight ? 1 : '';
   C._c = c; lastCap = null; dirty = true;
 }
+function renderMotion() {
+  $('#ph').innerHTML = `<h2>Motion</h2><p class="help">How your cut joins up: pacing, transitions, camera moves and the finishing look. The preview plays them live; the export builds them in.</p>`;
+  const S = SND?.sound || {}, box = $('#pb');
+  if (!SND) { box.innerHTML = '<p class="faint">Motion settings are unavailable.</p>'; return; }
+  const F = SND.finishes || {}, fin = S.finish || 'clean';
+  box.innerHTML = `<label class="f">Editing style</label>
+    ${(() => { const L = SND?.look || {}, es = S.edit_style && S.edit_style !== 'auto' ? S.edit_style : 'auto';
+      const trs = SND?.transition_labels || {}, ml = SND?.motion_labels || {}, cur = S.transitions || 'auto';
+      return `<div class="trow"><span>Pacing</span><span class="seg3" id="estyle">${[['auto', 'Auto · ' + ((SND?.styles || {})[SND?.auto_style] || '')], ...Object.entries(SND?.styles || {})].map(([k, l]) =>
+        `<button data-v="${k}" class="${es === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</span></div>
+    <div class="trow"><span>Between shots</span><select id="trans" style="width:auto;padding:4px 30px 4px 8px;font-size:12px">${Object.entries(trs).map(([k, l]) =>
+        `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(l)}${k === 'auto' ? ' · ' + esc(trs[L.transition] || '') : ''}</option>`).join('')}</select></div>
+    ${L.transition !== 'cut' ? `<div class="sl">Length<input type="range" min="0.15" max="1.5" step="0.05" value="${L.dur || 0.4}" id="tlen"><b>${(+L.dur || 0.4).toFixed(2)} s</b></div>` : ''}
+    <div class="trow"><span>Camera motion</span><span class="seg3" id="cmotion">${Object.entries(ml).map(([k, l]) =>
+        `<button data-v="${k}" class="${(S.motion || 'auto') === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</span></div>
+    <p class="help">Transitions play where the camera or the topic changes. Jump cuts inside an answer get a punch-in instead, which hides the cut${L.push ? ', and longer shots drift slowly in' : ''}. The preview shows the motion live and sketches the transitions; the export renders them in full.</p>`; })()}
+    <label class="f" style="margin-top:20px">Sound at the cuts</label>
+    <div class="trow"><span title="Every cut crossfades. With this on, the next line also leads in a touch early (J-cut) and the room sound runs on under the new shot (L-cut)">J and L cuts at clip changes</span><span class="toggle ${S.smooth_audio !== false ? 'on' : ''}" id="smaudio"></span></div>
+    <label class="f" style="margin-top:20px">Finish</label>
+    <div class="seg3" id="finish">${Object.entries(F).map(([k, l]) => `<button data-v="${k}" class="${fin === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
+    <p class="help" style="margin-top:12px">Clip picks already skip false starts, repeated lines and half-finished sentences. Re-make the rough cut from Home to re-pick with these rules.</p>`;
+  const relook = async p => { await saveSound(p); await reloadSound(); editPlan(); finishLook(); dirty = true; renderMotion(); };
+  $('#trans').onchange = e => relook({transitions: e.target.value});
+  $$('#estyle button').forEach(b => b.onclick = () => relook({edit_style: b.dataset.v}));
+  $$('#cmotion button').forEach(b => b.onclick = () => relook({motion: b.dataset.v}));
+  const tl = $('#tlen'); if (tl) { tl.oninput = () => tl.nextElementSibling.textContent = (+tl.value).toFixed(2) + ' s';
+    tl.onchange = () => relook({transition_s: +tl.value}); }
+  $('#smaudio').onclick = () => relook({smooth_audio: S.smooth_audio === false});
+  $$('#finish button').forEach(b => b.onclick = () => relook({finish: b.dataset.v}));
+}
+function finishLook() {
+  const f = SND?.sound?.finish || 'clean';
+  $('#stage').classList.toggle('glow', f === 'glow');
+  $('#ov-fin').className = f === 'film' || f === 'vignette' ? f : '';
+}
 // --- camera motion & transitions (mirrors studio/edit.py plan) ---------------
 let PLAN = [];
 function editPlan() {
@@ -376,7 +416,8 @@ function editPlan() {
       if ((c.question_id || null) !== (pc.question_id || null) && c.kind === 'answer') kind = 'section';
       else if (q.media !== s.media) kind = 'camera';
       else kind = q.ci === s.ci ? 'jump' : 'clip';
-      if ((kind === 'jump' || kind === 'clip') && Math.abs(s.in - q.out) < 0.08) kind = 'continuous'; }
+      if ((kind === 'jump' || kind === 'clip') && Math.abs(s.in - q.out) < 0.08) kind = 'continuous';
+      else if (kind === 'clip' && !c.question_id && Math.abs(s.in - q.out) > 20) kind = 'section'; }
     let trans = null, tdur = 0;
     if ((kind === 'section' || kind === 'camera') && L.xfade) {
       const pl = seq[i - 1].out - seq[i - 1].in; tdur = Math.min(L.dur, d * 0.45, Math.max(0.1, pl * 0.6));
@@ -440,6 +481,7 @@ function showPanel(name) {
   } else if (name === 'brand') renderBrand();
   else if (name === 'sound') renderSound();
   else if (name === 'titles') renderTitles();
+  else if (name === 'motion') renderMotion();
   else if (name === 'color') renderColor();
   else renderNotes();
 }
@@ -652,16 +694,7 @@ function renderSound() {
     <div id="mres">${(S.suggestions || []).filter(x => !t || x.id !== t.id).map(x => trackRow(x, false)).join('')}</div>
 
     <label class="f" style="margin-top:20px">Editing style</label>
-    ${(() => { const L = SND?.look || {}, es = S.edit_style && S.edit_style !== 'auto' ? S.edit_style : 'auto';
-      const trs = SND?.transition_labels || {}, ml = SND?.motion_labels || {}, cur = S.transitions || 'auto';
-      return `<div class="trow"><span>Pacing</span><span class="seg3" id="estyle">${[['auto', 'Auto · ' + ((SND?.styles || {})[SND?.auto_style] || '')], ...Object.entries(SND?.styles || {})].map(([k, l]) =>
-        `<button data-v="${k}" class="${es === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</span></div>
-    <div class="trow"><span>Between shots</span><select id="trans" style="width:auto;padding:4px 30px 4px 8px;font-size:12px">${Object.entries(trs).map(([k, l]) =>
-        `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(l)}${k === 'auto' ? ' · ' + esc(trs[L.transition] || '') : ''}</option>`).join('')}</select></div>
-    ${L.transition !== 'cut' ? `<div class="sl">Length<input type="range" min="0.15" max="1.5" step="0.05" value="${L.dur || 0.4}" id="tlen"><b>${(+L.dur || 0.4).toFixed(2)} s</b></div>` : ''}
-    <div class="trow"><span>Camera motion</span><span class="seg3" id="cmotion">${Object.entries(ml).map(([k, l]) =>
-        `<button data-v="${k}" class="${(S.motion || 'auto') === k ? 'on' : ''}">${esc(l)}</button>`).join('')}</span></div>
-    <p class="help">Transitions play where the camera or the topic changes. Jump cuts inside an answer get a punch-in instead, which hides the cut${L.push ? ', and longer shots drift slowly in' : ''}. The preview shows the motion live and sketches the transitions; the export renders them in full.</p>`; })()}
+    <div class="trow"><span>${esc((SND?.styles || {})[SND?.look?.style] || '')} · ${esc((SND?.transition_labels || {})[SND?.look?.transition] || '')}</span><button class="ghost" id="tomotion">Change in Motion →</button></div>
     <div class="trow"><span>Whoosh at each new question</span><span class="toggle ${S.whoosh ? 'on' : ''}" id="whoosh"></span></div>
 
     <label class="f" style="margin-top:20px">Clip audio</label>
@@ -708,12 +741,7 @@ function renderSound() {
   $$('#every button').forEach(b => b.onclick = async () => { await saveSound({snap_every: +b.dataset.v}); if (t) $('#snap').click(); renderSound(); });
   $$('#dflt button').forEach(b => b.onclick = async () => { await saveSound({default_audio: b.dataset.v}); await reloadSound(); });
   bindMixer();
-  const relook = async p => { await saveSound(p); await reloadSound(); editPlan(); dirty = true; };
-  $('#trans').onchange = e => relook({transitions: e.target.value});
-  $$('#estyle button').forEach(b => b.onclick = () => relook({edit_style: b.dataset.v}));
-  $$('#cmotion button').forEach(b => b.onclick = () => relook({motion: b.dataset.v}));
-  const tl = $('#tlen'); if (tl) { tl.oninput = () => tl.nextElementSibling.textContent = (+tl.value).toFixed(2) + ' s';
-    tl.onchange = () => relook({transition_s: +tl.value}); }
+  $('#tomotion').onclick = () => showPanel('motion');
   $('#whoosh').onclick = async e => { const on = !e.target.classList.contains('on'); e.target.classList.toggle('on', on);
     const j = await waitJob((await api(BASE + '/api/sound/whoosh', {on})).job);
     if (j.status === 'error') toast(j.error); await reloadSound(); mixChanged(); };
@@ -858,6 +886,11 @@ function moHTML(x, u, W, H) {
       css = `clip-path:inset(-50% calc(100% - ${Math.max(0, r)}px) -50% 0);`; tf = 'none';
       if (u < .65) pre = `<div class="mo" style="left:${left - sz + (w + 2 * sz) * u / .65}px;top:${L.y}px;width:${Math.max(2, sz * .08)}px;height:${sz * 1.2}px;background:${c.accent}"></div>`;
       break; }
+    case 'kinetic': { const ws = text.split(/\s+/); inner = ws.map((wd, i) => { const v = u - i * .14, sc = v < 0 ? .4 : v < .15 ? .4 + .78 * ease(v / .15) : 1.18 - .18 * ease((v - .15) / .11);
+      return `<span style="display:inline-block;opacity:${v >= 0 ? 1 : 0};transform:scale(${sc.toFixed(3)});${i === ws.length - 1 && ws.length > 1 ? 'color:' + c.accent : ''}">${esc(wd)}</span>`; }).join(' '); break; }
+    case 'highlight': { const pad = sz * .25, f = ease(Math.max(0, u - .15) / .5);
+      pre = `<div class="mo" style="left:${left - pad}px;top:${L.y + sz * .55}px;width:${(w + pad * 2) * f}px;height:${sz * .6}px;background:${c.accent};opacity:${.81 * out}"></div>`;
+      op *= ease(u / .25); break; }
     case 'rise': tf += ` translateY(${sz * .55 * (1 - ease(u / .52))}px)`;
       inner = text.split(/\s+/).map((wd, i) => `<span style="opacity:${Math.min(1, Math.max(0, (u - i * .08) / .26))}">${esc(wd)}</span>`).join(' '); break;
     case 'focus': { const e = ease(u / .65); tf += ` scale(${1.08 - .08 * e})`; css = `filter:blur(${(12 * (1 - e) / 3).toFixed(2)}px);`; op *= Math.min(1, u / .65); break; }
