@@ -42,6 +42,8 @@
     <div class="row"><span>Resolution</span><div class="seg" data-opt="resolution"><span data-v="2160">4K</span><span data-v="1080" class="on">1080p</span><span data-v="720">720p</span></div></div>
     <div class="row"><span>Quality</span><div class="seg" data-opt="quality"><span data-v="high" class="on">High</span><span data-v="standard">Standard (smaller file)</span></div></div>
     <div class="row"><span>Burn in captions</span><div><span class="toggle on" data-tog="captions"></span></div></div>
+    <div class="row"><span>Transitions</span><div style="display:flex;align-items:center;gap:12px"><span class="toggle on" data-tog="transitions"></span><span class="dim" style="font-size:13px" id="lookline"></span></div></div>
+    <div class="row"><span>Camera motion</span><div style="display:flex;align-items:center;gap:12px"><span class="toggle on" data-tog="motion"></span><span class="dim" style="font-size:13px">Punch-ins on jump cuts, slow push-ins</span></div></div>
     <div class="row"><span>Include audio</span><div><span class="toggle on" data-tog="audio"></span></div></div>
     <div class="row" id="musicrow" style="display:none"><span>Music &amp; effects</span><div style="display:flex;align-items:center;gap:12px"><span class="toggle on" data-tog="music"></span><span class="dim" style="font-size:13px" id="musicline"></span></div></div>
     <div class="row"><span>Editing files</span><div style="display:flex;align-items:center;gap:12px"><span class="toggle on" data-tog="interchange"></span>
@@ -57,7 +59,7 @@
 const BASE = location.pathname.replace(/\/export\/?$/, '');
 const SLUG = decodeURIComponent(BASE.slice(3));
 $('#top').innerHTML = topbar({step: 3, slug: SLUG});
-const opts = {format: 'mp4', resolution: '1080', quality: 'high', captions: true, audio: true, music: true, interchange: true, aspect: 'source'};
+const opts = {format: 'mp4', resolution: '1080', quality: 'high', captions: true, audio: true, music: true, interchange: true, aspect: 'source', transitions: true, motion: true};
 const AR = {'9:16': '9/16', '1:1': '1/1', '4:5': '4/5'};
 function pick(name, val) { const g = $(`[data-opt="${name}"]`); g.querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x.dataset.v === val)); opts[name] = val;
   if (name === 'aspect') { $('.poster').style.aspectRatio = AR[val] || '16/9'; $('.poster').style.maxWidth = AR[val] ? '300px' : '';
@@ -84,6 +86,8 @@ $('#reveal').onclick = () => api(BASE + '/api/reveal', {});
     const fm = (SN.formats || []).find(f => AR[f]); if (fm) pick('aspect', fm);
     const s = SN.sound; if (s.track || (s.sfx || []).length) { $('#musicrow').style.display = '';
       $('#musicline').textContent = [s.track && '♪ ' + s.track.title, (s.sfx || []).length && s.sfx.length + (s.sfx.length === 1 ? ' sound effect' : ' sound effects')].filter(Boolean).join(' · '); }
+    const L = SN.look; if (L) $('#lookline').textContent = L.transition === 'cut' ? 'Hard cuts (change this in the Sound panel)'
+      : `${SN.transition_labels[L.transition]} at camera and topic changes · ${SN.styles[L.style]} style`;
   } catch { }
   if (!rc.approved) $('#err').innerHTML = '<span style="color:var(--warn)">The rough cut isn\'t approved yet. You can still export a draft.</span>';
 })();

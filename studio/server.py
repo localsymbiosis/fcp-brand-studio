@@ -319,6 +319,9 @@ class Handler(BaseHTTPRequestHandler):
             from . import motion
             return self._json({"texts": motion.load_texts(p), "presets": motion.PRESETS,
                                "positions": motion.POSITIONS, "sizes": motion.SIZES})
+        if path == "/api/lines":
+            from . import beatcut
+            return self._json({"lines": beatcut.lines(p)})
         if path == "/api/musicpeaks":
             return self._json(music_peaks(p))
         if path == "/renders/mix.wav":
@@ -402,6 +405,20 @@ class Handler(BaseHTTPRequestHandler):
                                         every=int(data.get("every") or snd.get("snap_every") or 1))
             p.write_json(p.roughcut_path, rc)
             return self._json({"moved": moved, "roughcut": rc, "stats": summarize(rc)})
+        if path == "/api/sound/beatcut":
+            from . import beatcut
+
+            def beat():
+                snd = music.save_sound(p, {"shot_beats": int(data.get("shot_beats") or 4), "default_audio": "mute"})
+                rc = beatcut.build(p, snd, snd["shot_beats"], log=lambda *_: None)
+                return {"roughcut": rc, "stats": summarize(rc)}
+            return self._json({"job": run_job(self.jobs, "beatcut", beat)})
+        if path == "/api/sound/talk":
+            from . import beatcut
+            rc = beatcut.restore_talk(p)
+            if not rc:
+                return self._json({"error": "No talking edit saved"}, 400)
+            return self._json({"roughcut": rc, "stats": summarize(rc)})
         if path == "/api/sound/mix":
             def mix():
                 rc = p.read_json(p.roughcut_path)
@@ -569,6 +586,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def sound_state(p: Project) -> dict:
     from . import analyze
+    from . import edit
     from . import music
     snd = music.load_sound(p)
     media = p.read_json(p.media_index_path, []) or []
@@ -591,7 +609,13 @@ def sound_state(p: Project) -> dict:
             "epidemic": bool(music.get_key()), "key_link": music.KEY_LINK, "caps": caps,
             "events": events, "modes": modes, "sfx_ideas": music.sfx_ideas(all_events),
             "formats": p.brief.get("formats") or ["16:9"],
-            "query": snd.get("query") or music.music_query(p.brief)}
+            "query": snd.get("query") or music.music_query(p.brief),
+            "look": edit.resolve(snd, p.brief), "auto_style": edit.auto_style(p.brief),
+            "styles": {k: v["label"] for k, v in edit.STYLES.items()},
+            "transition_labels": edit.TRANSITION_LABELS, "motion_labels": edit.MOTION_LABELS,
+            "finishes": {k: v[0] for k, v in edit.FINISHES.items()},
+            "beat_edit": bool((p.read_json(p.roughcut_path) or {}).get("beat_edit")),
+            "has_talk": (p.work / "roughcut_talk.json").exists()}
 
 
 def serve(project: Project, port: int = 8765, open_browser: bool = True) -> ThreadingHTTPServer:

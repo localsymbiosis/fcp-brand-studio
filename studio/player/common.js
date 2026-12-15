@@ -1,3 +1,6 @@
+// entrance animations (obcine.css .ob-enter) run once per page load
+document.documentElement.classList.add('ob-enter');
+setTimeout(() => document.documentElement.classList.remove('ob-enter'), 1200);
 // Shared helpers for obCINE screens.
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
