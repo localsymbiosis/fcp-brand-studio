@@ -141,6 +141,8 @@ function card(p) {
     actions = `<button class="primary" onclick="rerun('${esc(p.slug)}')">Start</button>`;
   }
   const redoBtn = p.stats && j.status !== 'running' ? `<button class="ghost sm" onclick="redo('${esc(p.slug)}', this)" title="Transcribe again with the improved speech detection, then rebuild the rough cut (your edits to this cut are replaced)">Redo</button>` : '';
+  if (p.missing) status += `<div class="row"><span class="chip bad">${p.missing} clip${p.missing > 1 ? 's' : ''} can't be found</span>
+      <button class="sm" onclick="findFootage('${esc(p.slug)}', this)" title="Pick the folder the footage moved to. obCINE finds each clip by its name and length.">Find footage</button></div>`;
   return `<div class="card pcard"><h3>${esc(p.title)}</h3>${status}
     <div class="acts">${actions}</div>
     <div class="tools">${redoBtn}<button class="ghost sm" onclick="reveal('${esc(p.slug)}')" title="Show the project folder in Finder">Show in Finder</button>
@@ -173,6 +175,14 @@ async function del(slug, btn) {
     setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = 'Delete'; btn.style.color = ''; } }, 4000); return; }
   btn.disabled = true; btn.textContent = 'Deleting…';
   await fetch('/api/projects/' + encodeURIComponent(slug) + '/delete', {method:'POST', body:'{}'}); refresh(); }
+async function findFootage(slug, btn) {
+  btn.disabled = true; btn.textContent = 'Looking…';
+  try {
+    const r = await (await fetch('/api/projects/' + encodeURIComponent(slug) + '/find-footage', {method:'POST', body:'{}'})).json();
+    if (r.error) alert(r.error);
+    else if (!r.cancelled) alert(r.missing.length ? `Found ${r.found}. Still missing: ${r.missing.join(', ')}` : `Found ${r.found}. Every clip is back.`);
+  } finally { refresh(); }
+}
 async function reveal(slug) { await fetch('/api/projects/' + encodeURIComponent(slug) + '/reveal', {method:'POST', body:'{}'}); }
 $('#quit').onclick = async () => { await fetch('/api/quit', {method:'POST', body:'{}'});
   document.body.innerHTML = '<main><div class="empty"><h2>obCINE has stopped</h2><p>Open it again from Applications or the Dock whenever you need it.</p></div></main>'; };

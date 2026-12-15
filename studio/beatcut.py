@@ -240,6 +240,7 @@ class Song:
         self.energy = (mm or {}).get("energy") or []
         self.secs = (mm or {}).get("sections") or []
         self.accents = set((mm or {}).get("accents") or [])
+        self.quiet = set((mm or {}).get("quiet") or [])
         # grid index of the first downbeat, to count bars for beats past the song
         self.first_db = next((i for i, b in enumerate(self.bi) if b is not None and (b - self.phase) % 4 == 0), 0)
 
@@ -270,6 +271,11 @@ class Song:
             if s["i"] <= b < s["j"]:
                 return s
         return self.secs[-1]
+
+    def pause(self, i: int) -> bool:
+        """Is grid index i a pause in the song (a beat far quieter than its neighbours)?"""
+        b = self.bi[i] if 0 <= i < len(self.bi) else None
+        return b is not None and b in self.quiet
 
     def section_start(self, i: int) -> bool:
         b = self.bi[i] if i < len(self.bi) else None
@@ -355,7 +361,29 @@ def fill(song: Song, i0: int, i1: int, fixed: int, style: str) -> list[tuple[int
                 while cur < b:
                     out.append((cur, min(b, cur + half)))
                     cur += half
-    return [x for x in out if x[1] > x[0]]
+    return hold_pauses(song, [x for x in out if x[1] > x[0]], i1)
+
+
+def hold_pauses(song: Song, shots: list[tuple[int, int]], i1: int) -> list[tuple[int, int]]:
+    """No cut lands in a pause of the song: the shot playing when the music
+    drops out holds through the silence, and the next cut waits for the first
+    beat where the music comes back."""
+    if not song.quiet or len(shots) < 2:
+        return shots
+    out = [shots[0]]
+    for a, b in shots[1:]:
+        pa, pb = out[-1]
+        if b <= pb:  # swallowed by a held shot
+            continue
+        c = max(a, pb)
+        while c < i1 and song.pause(c):
+            c += 1
+        if c >= b:  # this whole shot sits in the pause: the held shot runs over it
+            out[-1] = (pa, b)
+            continue
+        out[-1] = (pa, c)
+        out.append((c, b))
+    return out
 
 
 def choose_end(song: Song, L: float) -> int:
@@ -392,6 +420,8 @@ def beat_fx(song: Song, slots: list[tuple], look_tr: str, beat_fx_on: bool, styl
                 for k in range(a + 1, b):
                     bi = song.bi[k] if k < len(song.bi) else None
                     # a held shot in a loud part breathes with the beat
+                    if song.pause(k):
+                        continue  # no pulse on a silence
                     if song.downbeat(k) or (b - a >= 4 and song.period >= 0.45) or \
                             (bi is not None and bi in song.accents):
                         pulses.append(round(song.grid[k] - song.grid[a], 3))

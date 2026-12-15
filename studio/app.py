@@ -20,6 +20,7 @@ from . import ingest as ingest_mod
 from . import parse as parse_mod
 from . import transcribe as tr_mod
 from .parse import summarize
+from . import relink
 from .project import AUDIO_EXT, VIDEO_EXT, Project
 from .server import PLAYER_DIR, Handler
 from .styles import GRADES, Kits, installed_fonts
@@ -154,7 +155,8 @@ class Library:
                         "created": p.read_json(p.work / "source.json", {}).get("created"),
                         "job": self.job(p), "approved": bool(rc and rc.get("approved")),
                         "stats": summarize(rc) if rc else None,
-                        "questions": len(p.brief.get("survey_questions") or [])})
+                        "questions": len(p.brief.get("survey_questions") or []),
+                        "missing": len(relink.missing(p))})
         return out
 
     def create(self, data: dict) -> Project:
@@ -515,6 +517,17 @@ class AppHandler(Handler):
             if m := re.match(r"^/api/projects/([^/]+)/delete$", path):
                 self.library.delete(self.library.project(m.group(1)))
                 return self._json({"ok": True})
+            if m := re.match(r"^/api/projects/([^/]+)/find-footage$", path):
+                p = self.library.project(m.group(1))
+                folder = data.get("folder") or choose_folder("Choose the folder your footage moved to")
+                if not folder:
+                    return self._json({"cancelled": True})
+                if not allowed_path(Path(folder).expanduser()):
+                    return self._json({"error": "Choose a folder on this Mac or an attached drive."}, 400)
+                try:
+                    return self._json(relink.relink(p, folder))
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
             if m := re.match(r"^/api/projects/([^/]+)/reveal$", path):
                 p = self.library.project(m.group(1))
                 if platform.system() == "Darwin":

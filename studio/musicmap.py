@@ -16,6 +16,8 @@ from pathlib import Path
 import numpy as np
 
 SR = 22050
+MAP_VERSION = 2   # 2: adds quiet beats (pauses); older cached maps are rebuilt
+QUIET_DB = 12.0   # a beat this many dB under the music around it is a pause
 HOP = 512
 NFFT = 2048
 
@@ -48,7 +50,7 @@ def analyse(y: np.ndarray, beats: list[float], sr: int = SR) -> dict:
     beats = [b for b in beats if b * sr < len(y)]
     if len(beats) < 8:
         return {"beats": beats, "downbeat_phase": 0, "energy": [0.5] * len(beats), "sections": [],
-                "accents": [], "bar": 4}
+                "accents": [], "quiet": [], "bar": 4}
     S = _spec(y)
     fps = sr / HOP
     freqs = np.fft.rfftfreq(NFFT, 1 / sr)
@@ -137,12 +139,20 @@ def analyse(y: np.ndarray, beats: list[float], sr: int = SR) -> dict:
             prev = secs[k - 1]["energy"] if k else s["energy"]
             s["lift"] = round(s["energy"] - prev, 3)  # > 0.15: a drop/chorus hits here
 
+    # pauses: beats far quieter than the music around them (a break, a stop,
+    # a held breath). The beat edit holds a shot through these instead of
+    # landing a cut or a quick fill on the silence.
+    quiet = []
+    for i in range(nb):
+        near = loud[max(0, i - 8):i + 9]
+        if loud[i] < float(np.median(near)) - QUIET_DB:
+            quiet.append(i)
     # accents: beats that hit much harder than the music around them
     hz = (hit - _smooth(hit, 16)) / (hit.std() + 1e-9)
     accents = [int(i) for i in np.where(hz > 1.8)[0]]
     return {"beats": [round(float(b), 3) for b in beats], "downbeat_phase": phase,
-            "energy": [round(float(x), 3) for x in energy], "sections": secs, "accents": accents, "bar": 4,
-            "bpm": round(60 / float(np.median(np.diff(beats))), 1)}
+            "energy": [round(float(x), 3) for x in energy], "sections": secs, "accents": accents, "quiet": quiet,
+            "bar": 4, "bpm": round(60 / float(np.median(np.diff(beats))), 1)}
 
 
 def for_sound(project, sound: dict) -> dict | None:
@@ -155,7 +165,7 @@ def for_sound(project, sound: dict) -> dict | None:
     path = mu.music_dir(project) / track["file"]
     cache = project.work / "music_map.json"
     got = project.read_json(cache)
-    key = f"{track['file']}:{len(beats)}:{beats[0]:.3f}:{beats[-1]:.3f}"
+    key = f"v{MAP_VERSION}:{track['file']}:{len(beats)}:{beats[0]:.3f}:{beats[-1]:.3f}"
     if got and got.get("key") == key:
         return got
     if not Path(path).exists():

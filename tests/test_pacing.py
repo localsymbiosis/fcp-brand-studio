@@ -95,3 +95,29 @@ def test_beat_title_lands_words_on_beats():
     ev = motion.ass_events([t], {"colors": {"text": "#ffffff", "accent": "#ff8800", "secondary": "#000000"},
                                  "fonts": {}}, 1280, 720)
     assert any("\\t(500,501,\\alpha&H00&)" in e for e in ev)
+
+
+def test_shots_hold_through_a_pause_in_the_song():
+    # a loud part with a two-beat stop in the middle (the 0:50 fill in Timber Framing)
+    y, beats = song([("soft", 8), ("loud", 16)])
+    P = beats[1] - beats[0]
+    stop = 8 * 4 + 22  # beats 54 and 55: well inside the loud part, off the phrase start
+    a, b = int(beats[stop] * SR), int((beats[stop] + 2 * P) * SR)
+    y[a:b] = 0
+    sg = grid_song(y, beats)
+    m = sg.mm
+    assert {stop, stop + 1} <= set(m["quiet"])
+    assert not [q for q in m["quiet"] if q < stop - 1]  # the soft intro is not a pause
+    shots = beatcut.fill(sg, 0, len(sg.grid) - 1, 0, "balanced")
+    quiet_grid = [i for i in range(len(sg.grid)) if sg.pause(i)]
+    assert quiet_grid
+    starts = [s for s, _ in shots]
+    assert not [i for i in quiet_grid if i in starts]  # no cut lands on the silence
+    held = [(s, e) for s, e in shots if s < quiet_grid[0] < e]
+    assert held and held[0][1] > quiet_grid[-1]  # one shot runs over it
+    assert shots == sorted(shots) and all(e == s2 for (_, e), (s2, _) in zip(shots, shots[1:]))
+    fx = beatcut.beat_fx(sg, [("beat", None, s, e) for s, e in shots], "auto", True, "balanced")
+    hs, _ = held[0]
+    for p in fx[starts.index(hs)].get("pulses", []):
+        k = next(i for i in range(len(sg.grid)) if abs(sg.grid[i] - sg.grid[hs] - p) < 1e-3)
+        assert not sg.pause(k)
