@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Record · obCINE</title>
+<link rel="icon" href="/player/assets/favicon.png">
+<link rel="stylesheet" href="/player/obcine.css">
+<script src="/player/common.js"></script>
+<style>
+  main { max-width: 1440px; margin: 0 auto; padding: 22px 24px 48px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 22px; align-items: start; }
+  @media (max-width: 1020px) { main { grid-template-columns: minmax(0, 1fr); } }
+  .head { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+  .head h1 { font-size: 26px; } .head .spacer { flex: 1; }
+  .stage-wrap { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .stage { position: relative; width: 100%; max-height: calc(100vh - 230px); aspect-ratio: 16 / 9; margin: 0 auto; background: #000;
+    border-radius: var(--r); overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); }
+  .stage canvas, .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .stage canvas { touch-action: none; }
+  .stage .overlay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+  .stage .count { font-size: 120px; font-weight: 200; color: #fff; text-shadow: 0 4px 30px rgba(0,0,0,.6); }
+  .stage .msg { max-width: 70%; text-align: center; color: var(--dim); font-size: 14px; background: rgba(0,0,0,.55); padding: 12px 16px; border-radius: 10px; }
+  .badge { position: absolute; top: 12px; left: 12px; display: none; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 99px;
+    background: rgba(0,0,0,.6); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .badge i { width: 9px; height: 9px; border-radius: 50%; background: #ff4d4d; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .25; } }
+  .transport { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .transport .spacer { flex: 1; }
+  .rec { background: #e5484d; color: #fff; border-color: #e5484d; font-weight: 600; padding: 10px 18px; }
+  .rec:hover { background: #f05a5f; }
+  .rec.on { background: #2a2a31; border-color: #e5484d; color: #ff8a8d; }
+  .meter { width: 120px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--ok), var(--warn) 75%, var(--bad)); transition: width .06s; }
+  html { background: #0b0b0d; }
+  .side { display: flex; flex-direction: column; gap: 12px; min-width: 0; position: sticky; top: 16px; max-height: calc(100vh - 150px); overflow-y: auto; padding-right: 2px; }
+  @media (max-width: 1020px) { .side { position: static; max-height: none; overflow: visible; } }
+  .side .seg > * { padding: 5px 11px; font-size: 12.5px; }
+  .field:has(.seg) { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .sec { padding: 14px 16px; }
+  .sec h3 { font-size: 15px; font-weight: 500; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+  .sec h3 .spacer { flex: 1; }
+  .field { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 10px; padding: 6px 0; }
+  .field > span:first-child { color: var(--dim); font-size: 13px; }
+  .field select, .field input[type=text] { width: 100%; min-width: 0; }
+  .field input[type=range] { width: 100%; }
+  .seg { flex-wrap: wrap; }
+  .tip { font-size: 12.5px; color: var(--faint); margin: 6px 0 0; line-height: 1.45; }
+  .stills { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; margin-top: 6px; }
+  .still { position: relative; aspect-ratio: 16 / 10; border-radius: 8px; overflow: hidden; border: 2px solid transparent; cursor: pointer; background: #000 center/cover; }
+  .still.on { border-color: var(--lav); }
+  .still .n { position: absolute; left: 4px; bottom: 3px; font-size: 11px; text-shadow: 0 1px 3px #000; }
+  .still .x { position: absolute; top: 2px; right: 4px; font-size: 13px; opacity: 0; color: #fff; text-shadow: 0 1px 3px #000; }
+  .still:hover .x { opacity: 1; }
+  .add-still { display: grid; place-items: center; aspect-ratio: 16 / 10; border-radius: 8px; border: 1px dashed var(--line2); color: var(--dim); cursor: pointer; font-size: 20px; }
+  .add-still:hover { color: var(--text); border-color: var(--lav); }
+  .vo { display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .vo .t { font-variant-numeric: tabular-nums; color: var(--lav); cursor: pointer; }
+  .vo input[type=range] { width: 100%; }
+  .lane { position: relative; height: 26px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
+  .lane b { position: absolute; top: 3px; bottom: 3px; border-radius: 4px; background: var(--violet-soft); border: 1px solid var(--violet); }
+  .lane .ph { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #fff; }
+  .hidden { display: none !important; }
+  kbd { font: 11px ui-monospace, monospace; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line2); color: var(--dim); }
+  .up { margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="top"></div>
+<main>
+  <div class="head">
+    <div><div class="eyebrow">Record</div><h1 id="title">Camera, voiceover and slides</h1></div>
+    <span class="spacer"></span>
+    <div class="seg" id="mode"><span data-v="take" class="on">🎥 Talking head</span><span data-v="vo">🎙 Voiceover on the edit</span><span data-v="slides">🖼 Slideshow</span></div>
+  </div>
+
+  <section class="stage-wrap">
+    <div class="stage" id="stage">
+      <canvas id="cv" width="1920" height="1080"></canvas>
+      <video id="pv" class="hidden" playsinline preload="auto"></video>
+      <div class="badge" id="badge"><i></i><span id="clock">0:00</span></div>
+      <div class="overlay"><div class="count hidden" id="count"></div><div class="msg hidden" id="smsg"></div></div>
+    </div>
+    <div class="transport" id="tr-take">
+      <button class="rec" id="recbtn">● Record</button>
+      <button id="snap" title="Save a photo of the frame, and a cut-out of you if the background is removed">📸 Photo</button>
+      <span class="dim" id="slidenav"><button class="ghost" id="prev">‹</button><span id="slideno"></span><button class="ghost" id="next">›</button></span>
+      <span class="spacer"></span>
+      <span class="dim" style="font-size:12.5px">Mic</span><div class="meter"><i id="lvl"></i></div>
+    </div>
+    <div class="transport hidden" id="tr-vo">
+      <button class="rec" id="vobtn">● Record voiceover from here</button>
+      <button id="voplay">▶ Play</button>
+      <span class="dim" id="votime" style="font-variant-numeric:tabular-nums">0:00</span>
+      <span class="spacer"></span>
+      <span class="dim" style="font-size:12.5px">Mic</span><div class="meter"><i id="lvl2"></i></div>
+    </div>
+    <div class="lane hidden" id="lane"><div class="ph" id="ph"></div></div>
+    <div class="tip" id="keys">Keys: <kbd>R</kbd> record/stop · <kbd>←</kbd><kbd>→</kbd> slides · <kbd>T</kbd> text on/off · drag yourself on the picture to move · keep this window visible while recording.</div>
+    <div class="bar up hidden" id="upbar"><i id="upfill" style="width:0"></i></div><div class="tip" id="uptext"></div>
+  </section>
+
+  <aside class="side">
+    <div class="panel sec" id="sec-source">
+      <h3>Camera &amp; mic</h3>
+      <div class="field"><span>Camera</span><select id="camsel"></select></div>
+      <div class="field"><span>Microphone</span><select id="micsel"></select></div>
+      <p class="tip">Built-in camera, iPhone (Continuity Camera) or an HDMI capture card all show up here. Plug a capture card in, then press <a href="#" id="rescan">refresh</a>.</p>
+    </div>
+
+    <div class="panel sec take-only" id="sec-cam">
+      <h3>You on screen <span class="spacer"></span><span class="toggle on" id="camon" title="Show the camera"></span></h3>
+      <div class="field"><span>Shape</span><div class="seg" id="shape"><span data-v="cutout" class="on">Cut-out</span><span data-v="circle">Circle</span><span data-v="box">Box</span><span data-v="full">Full frame</span></div></div>
+      <div class="field"><span>Background</span><div style="display:flex;align-items:center;gap:10px"><span class="toggle on" id="rmbg"></span><span class="dim" style="font-size:13px" id="rmbgtxt">Removed</span></div></div>
+      <div class="field"><span>Size</span><input type="range" id="size" min="0.2" max="1" step="0.01" value="0.62"></div>
+      <div class="field"><span>Mirror</span><div><span class="toggle on" id="mirror"></span></div></div>
+      <p class="tip" id="segmsg"></p>
+    </div>
+
+    <div class="panel sec take-only" id="sec-bg">
+      <h3>Behind you</h3>
+      <div class="seg" id="bgkind"><span data-v="clip" class="on">Footage</span><span data-v="stills">Images</span><span data-v="text">Title card</span><span data-v="color">Colour</span></div>
+      <div class="field bg-clip"><span>Clip</span><select id="clipsel"></select></div>
+      <div class="field bg-clip"><span>Clip sound</span><div><span class="toggle" id="clipsnd" title="Record the clip's own sound too"></span></div></div>
+      <div class="field bg-color hidden"><span>Colour</span><input type="color" id="bgcol" value="#17151f"></div>
+      <p class="tip bg-text hidden">The title card uses the text below in your brand colours.</p>
+    </div>
+
+    <div class="panel sec" id="sec-stills">
+      <h3>Images <span class="spacer"></span><span class="dim" style="font-size:12px" id="stillcount"></span></h3>
+      <div class="stills" id="stills"></div>
+      <input type="file" id="files" accept="image/*,.heic,.heif" multiple class="hidden">
+      <p class="tip">Click an image to show it. While recording, <kbd>←</kbd><kbd>→</kbd> step through them like a presentation.</p>
+      <div class="slides-only hidden">
+        <div class="field"><span>Each image</span><div style="display:flex;gap:8px;align-items:center"><input type="range" id="secs" min="1" max="12" step="0.5" value="4"><span id="secsv" style="width:40px">4 s</span></div></div>
+        <div class="field"><span>Slow zoom</span><div><span class="toggle on" id="zoom"></span></div></div>
+        <div class="field"><span>Shape</span><div class="seg" id="sshape"><span data-v="16:9" class="on">16:9</span><span data-v="9:16">9:16</span><span data-v="1:1">1:1</span></div></div>
+        <button class="primary" id="mkshow" style="width:100%;justify-content:center;margin-top:8px">Add slideshow to the edit</button>
+        <p class="tip">Then use <b>Voiceover on the edit</b> to talk over it, or <b>Talking head</b> with Images behind you to present live.</p>
+      </div>
+    </div>
+
+    <div class="panel sec take-only" id="sec-text">
+      <h3>Text on screen <span class="spacer"></span><span class="toggle" id="texton"></span></h3>
+      <div class="field"><span>Title</span><input type="text" id="t1" placeholder="Your name or a headline"></div>
+      <div class="field"><span>Line 2</span><input type="text" id="t2" placeholder="Role, topic or a key point"></div>
+      <div class="field"><span>Style</span><div class="seg" id="tstyle"><span data-v="lower" class="on">Lower third</span><span data-v="center">Centre</span><span data-v="top">Top</span></div></div>
+    </div>
+
+    <div class="panel sec take-only">
+      <h3>Recording</h3>
+      <div class="field"><span>Shape</span><div class="seg" id="aspect"><span data-v="16:9" class="on">16:9</span><span data-v="9:16">9:16</span><span data-v="1:1">1:1</span></div></div>
+      <div class="field"><span>Goes</span><select id="after"></select></div>
+      <div class="field"><span>Captions</span><div style="display:flex;align-items:center;gap:10px"><span class="toggle on" id="trx"></span><span class="dim" style="font-size:13px">Transcribe my words</span></div></div>
+    </div>
+
+    <div class="panel sec vo-only hidden">
+      <h3>Voiceovers</h3>
+      <div id="volist"></div>
+      <div class="field"><span>Edit volume</span><input type="range" id="edvol" min="0" max="1" step="0.05" value="0.35"></div>
+      <p class="tip">Plays your edit while you talk. Headphones stop the edit's sound getting into your mic. Voiceovers stay at their time in the edit and turn the music down under them.</p>
+      <button id="mkprev" style="margin-top:8px">↻ Refresh the preview of the edit</button>
+    </div>
+
+    <a class="btn" id="back" href="./" style="justify-content:center">‹ Back to edit</a>
+  </aside>
+</main>
+
+<script type="module">
+const BASE = location.pathname.replace(/\/studio\/?$/, '');
+const SLUG = decodeURIComponent(BASE.slice(3));
+$('#top').innerHTML = topbar({step: 2, slug: SLUG});
+const cv = $('#cv'), ctx = cv.getContext('2d');
+const pv = $('#pv');
+const ASPECT = {'16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080]};
+const S = {
+  mode: 'take', aspect: '16:9',
+  cam: {on: true, shape: 'cutout', rmbg: true, size: 0.62, x: 0.78, y: 0.62, mirror: true},
+  bg: {kind: 'clip', clip: null, color: '#17151f', sound: false},
+  text: {on: false, t1: '', t2: '', style: 'lower', a: 0},
+  slide: 0, after: '', trx: true, secs: 4, zoom: true, sshape: '16:9',
+};
+let D = {stills: [], voiceovers: [], media: [], clips: []}, kit = null;
+let camStream = null, micStream = null, camVideo = document.createElement('video');
+camVideo.muted = true; camVideo.playsInline = true;
+const clipVideo = document.createElement('video');
+clipVideo.muted = true; clipVideo.playsInline = true; clipVideo.loop = true; clipVideo.crossOrigin = 'anonymous';
+const imgs = {};
+
+// ---------- helpers ----------
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function segc(id, val, cb) {
+  const g = $('#' + id);
+  const set = v => { g.querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x.dataset.v === v)); cb(v); };
+  g.addEventListener('click', e => { const t = e.target.closest('[data-v]'); if (t) set(t.dataset.v); });
+  if (val != null) set(val);
+  return set;
+}
+function tog(id, val, cb) {
+  const t = $('#' + id); t.classList.toggle('on', !!val);
+  t.addEventListener('click', () => { t.classList.toggle('on'); cb(t.classList.contains('on')); });
+}
+function message(text) { const m = $('#smsg'); m.textContent = text || ''; m.classList.toggle('hidden', !text); }
+function kitColors() { const c = kit?.colors || {}; return {primary: c.primary || '#B5B0D6', secondary: c.secondary || '#17151f', accent: c.accent || '#E8B04B', text: c.text || '#ffffff'}; }
+function headFont(px) { return `600 ${px}px ${kitFont(kit, 'heading')}`; }
+function bodyFont(px) { return `400 ${px}px ${kitFont(kit, 'body')}`; }
+
+// ---------- data ----------
+async function load() {
+  D = await api(BASE + '/api/capture');
+  try { const st = await api(BASE + '/api/style'); kit = st.style?.kit_data || null; if (kit) applyKitFonts(kit); } catch {}
+  $('#title').textContent = D.title;
+  const cur = S.bg.clip;
+  $('#clipsel').innerHTML = D.media.length ? D.media.map(m => `<option value="${esc(m.id)}">${esc(m.path.split('/').pop())}</option>`).join('')
+    : '<option value="">No footage yet</option>';
+  if (cur && D.media.some(m => m.id === cur)) $('#clipsel').value = cur;
+  setClip($('#clipsel').value);
+  $('#after').innerHTML = `<option value="">At the end of the edit</option>` +
+    D.clips.map((c, i) => `<option value="${esc(c.id)}">After clip ${i + 1}: ${esc(c.text || c.media)}</option>`).join('');
+  $('#after').value = S.after;
+  renderStills(); renderVO();
+}
+function setClip(id) {
+  S.bg.clip = id || null;
+  if (!id) { clipVideo.removeAttribute('src'); return; }
+  clipVideo.onerror = () => { if (!clipVideo.src.includes('/media/')) { clipVideo.src = BASE + '/media/' + encodeURIComponent(id); clipVideo.play().catch(() => {}); } };
+  clipVideo.src = BASE + '/media-full/' + encodeURIComponent(id);  // full quality, falls back to the stand-in
+  clipVideo.play().catch(() => {});
+}
+
+// ---------- stills ----------
+function stillImg(s) {
+  if (!imgs[s.name]) { const im = new Image(); im.src = BASE + '/' + s.url; im.onload = () => { im._cache = null; }; imgs[s.name] = im; }
+  return imgs[s.name];
+}
+function renderStills() {
+  S.slide = Math.min(S.slide, Math.max(0, D.stills.length - 1));
+  $('#stills').innerHTML = D.stills.map((s, i) => `<div class="still ${i === S.slide ? 'on' : ''}" data-i="${i}" style="background-image:url('${BASE}/${encodeURI(s.url)}')" title="${esc(s.name)}">
+    <span class="n">${i + 1}</span><span class="x" data-del="${esc(s.name)}" title="Remove">✕</span></div>`).join('') + `<div class="add-still" id="addstill" title="Add images">＋</div>`;
+  $('#stillcount').textContent = D.stills.length ? `${D.stills.length}` : '';
+  $('#slideno').textContent = D.stills.length ? `${S.slide + 1} / ${D.stills.length}` : '';
+  $('#slidenav').classList.toggle('hidden', !(S.bg.kind === 'stills' && D.stills.length));
+}
+$('#stills').addEventListener('click', async e => {
+  if (e.target.closest('#addstill')) return $('#files').click();
+  const del = e.target.closest('[data-del]');
+  if (del) { e.stopPropagation(); D.stills = (await api(BASE + '/api/capture/still/delete', {name: del.dataset.del})).stills; return renderStills(); }
+  const t = e.target.closest('[data-i]'); if (!t) return;
+  S.slide = +t.dataset.i; if (S.mode === 'take' && S.bg.kind !== 'stills') setBg('stills'); renderStills();
+});
+$('#files').addEventListener('change', async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  for (const [i, f] of files.entries()) {
+    $('#uptext').textContent = `Adding image ${i + 1} of ${files.length}…`;
+    try { await upload(`${BASE}/api/capture/still?name=${encodeURIComponent(f.name)}`, f, f.type || 'application/octet-stream'); }
+    catch (err) { toast(`${f.name}: ${err.message}`); }
+  }
+  $('#uptext').textContent = ''; await load();
+});
+function step(d) { if (!D.stills.length) return; S.slide = (S.slide + d + D.stills.length) % D.stills.length; renderStills(); }
+$('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1);
+
+// ---------- devices ----------
+async function devices() {
+  const list = await navigator.mediaDevices.enumerateDevices();
+  const cams = list.filter(d => d.kind === 'videoinput'), mics = list.filter(d => d.kind === 'audioinput');
+  const label = (d, i, k) => d.label || `${k} ${i + 1}`;
+  const cs = $('#camsel'), ms = $('#micsel'), cc = cs.value, mc = ms.value;
+  cs.innerHTML = cams.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(label(d, i, 'Camera'))}</option>`).join('') + '<option value="">No camera</option>';
+  ms.innerHTML = mics.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(label(d, i, 'Microphone'))}</option>`).join('') + '<option value="">No microphone</option>';
+  const saved = JSON.parse(localStorage.getItem('obcine-devices') || '{}');
+  cs.value = [cc, saved.cam].find(v => v && cams.some(d => d.deviceId === v)) ?? cams[0]?.deviceId ?? '';
+  ms.value = [mc, saved.mic].find(v => v && mics.some(d => d.deviceId === v)) ?? mics[0]?.deviceId ?? '';
+}
+function saveDevices() { localStorage.setItem('obcine-devices', JSON.stringify({cam: $('#camsel').value, mic: $('#micsel').value})); }
+async function openCam() {
+  camStream?.getTracks().forEach(t => t.stop()); camStream = null;
+  const id = $('#camsel').value;
+  if (!id) { camVideo.srcObject = null; return; }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({video: {deviceId: {exact: id}, width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}}});
+    camVideo.srcObject = camStream; await camVideo.play();
+    const name = ($('#camsel').selectedOptions[0]?.textContent || '').toLowerCase();
+    // built-in and iPhone cameras feel natural mirrored; a capture card (HDMI) should not be
+    const mirror = /facetime|built-in|iphone|continuity/.test(name);
+    S.cam.mirror = mirror; $('#mirror').classList.toggle('on', mirror);
+    message('');
+  } catch (e) { message('Camera unavailable: ' + (e.message || e.name) + '. In System Settings › Privacy & Security › Camera, allow your browser.'); }
+}
+let analyser = null, levelBuf = null, audioCtx = null, micSrc = null;
+async function openMic() {
+  micStream?.getTracks().forEach(t => t.stop()); micStream = null;
+  const id = $('#micsel').value;
+  if (!id) return;
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({audio: {deviceId: {exact: id}, echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1}});
+    audioCtx = audioCtx || new AudioContext();
+    micSrc?.disconnect();
+    micSrc = audioCtx.createMediaStreamSource(micStream);
+    analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024; levelBuf = new Float32Array(analyser.fftSize);
+    micSrc.connect(analyser);
+  } catch (e) { toast('Microphone unavailable: ' + (e.message || e.name)); }
+}
+function meter() {
+  if (analyser) {
+    analyser.getFloatTimeDomainData(levelBuf);
+    let peak = 0; for (let i = 0; i < levelBuf.length; i++) peak = Math.max(peak, Math.abs(levelBuf[i]));
+    const w = Math.min(100, Math.max(0, (20 * Math.log10(peak + 1e-6) + 50) * 2)) + '%';
+    $('#lvl').style.width = w; $('#lvl2').style.width = w;
+  }
+}
+$('#camsel').onchange = () => { saveDevices(); openCam(); };
+$('#micsel').onchange = () => { saveDevices(); openMic(); };
+$('#rescan').onclick = async e => { e.preventDefault(); await devices(); toast('Device list refreshed'); };
+navigator.mediaDevices?.addEventListener?.('devicechange', devices);
+
+// ---------- background removal (MediaPipe selfie segmentation, runs on the Mac's GPU) ----------
+let seg = null, segBusy = false;
+const small = document.createElement('canvas'), sctx = small.getContext('2d', {willReadFrequently: true});
+const maskC = document.createElement('canvas'), mctx = maskC.getContext('2d');
+const person = document.createElement('canvas'), pctx = person.getContext('2d');
+let maskData = null, prevMask = null, segFrame = -1;
+async function initSeg() {
+  if (seg || segBusy) return; segBusy = true;
+  $('#segmsg').textContent = 'Getting background removal ready… (first time only: a small download)';
+  try {
+    const mp = await import(BASE + '/vendor/mp/vision_bundle.mjs');
+    const fileset = await mp.FilesetResolver.forVisionTasks(BASE + '/vendor/mp/wasm');
+    const opts = d => ({baseOptions: {modelAssetPath: BASE + '/vendor/mp/selfie_segmenter.tflite', delegate: d},
+      runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false});
+    // the CPU path is quick for this small model and leaves the GPU free for video
+    try { seg = await mp.ImageSegmenter.createFromOptions(fileset, opts('CPU')); }
+    catch { seg = await mp.ImageSegmenter.createFromOptions(fileset, opts('GPU')); }
+    $('#segmsg').textContent = '';
+  } catch (e) { $('#segmsg').textContent = 'Background removal is unavailable right now (' + (e.message || e) + '). Check the internet connection once, then reload.'; }
+  segBusy = false;
+}
+let lastTs = 0, invert = false, invertVotes = 0;
+// Safety net: the top corners of a webcam shot are almost always background and
+// the lower middle is the person. If the model's mask reads the other way, flip it.
+function checkInvert(a, w, h) {
+  const at = (x, y) => a[Math.floor(y * (h - 1)) * w + Math.floor(x * (w - 1))];
+  const corners = (at(0.03, 0.05) + at(0.97, 0.05)) / 2, middle = (at(0.5, 0.8) + at(0.45, 0.6) + at(0.55, 0.6)) / 3;
+  const looksInverted = corners > 0.7 && middle < 0.3, looksRight = corners < 0.3 && middle > 0.7;
+  invertVotes = looksInverted ? invertVotes + 1 : looksRight ? invertVotes - 1 : invertVotes;
+  if (invertVotes >= 3) { invert = true; invertVotes = 0; } else if (invertVotes <= -3) { invert = false; invertVotes = 0; }
+}
+function segment() {
+  const vw = camVideo.videoWidth, vh = camVideo.videoHeight;
+  if (!seg || !vw) return false;
+  const sw = 256, sh = Math.max(1, Math.round(256 * vh / vw));
+  if (small.width !== sw || small.height !== sh) { small.width = maskC.width = sw; small.height = maskC.height = sh; maskData = mctx.createImageData(sw, sh); prevMask = new Float32Array(sw * sh); }
+  sctx.drawImage(camVideo, 0, 0, sw, sh);
+  const ts = Math.max(lastTs + 1, performance.now()); lastTs = ts;
+  let res;
+  try { res = seg.segmentForVideo(small, ts); } catch { return false; }
+  const masks = res.confidenceMasks || [];
+  const m = masks[masks.length - 1];  // the person channel
+  if (!m) { res.close?.(); return false; }
+  const a = m.getAsFloat32Array(), px = maskData.data;
+  if (++segFrame % 30 === 0) checkInvert(a, sw, sh);
+  for (let i = 0; i < a.length; i++) {
+    const v = prevMask[i] * 0.35 + (invert ? 1 - a[i] : a[i]) * 0.65;  // a little smoothing over time stops edge flicker
+    prevMask[i] = v;
+    const k = Math.min(1, Math.max(0, (v - 0.3) / 0.4));
+    px[i * 4 + 3] = k * 255;
+  }
+  res.close?.();
+  mctx.putImageData(maskData, 0, 0);
+  return true;
+}
+function buildPerson(remove) {
+  const vw = camVideo.videoWidth, vh = camVideo.videoHeight;
+  const scale = Math.min(1, 1280 / vw);
+  const w = Math.round(vw * scale), h = Math.round(vh * scale);
+  if (person.width !== w || person.height !== h) { person.width = w; person.height = h; }
+  pctx.globalCompositeOperation = 'source-over';
+  pctx.clearRect(0, 0, w, h);
+  pctx.save();
+  if (S.cam.mirror) { pctx.translate(w, 0); pctx.scale(-1, 1); }
+  pctx.drawImage(camVideo, 0, 0, w, h);
+  if (remove && seg && segment()) {
+    pctx.globalCompositeOperation = 'destination-in';
+    pctx.imageSmoothingQuality = 'high';
+    pctx.drawImage(maskC, 0, 0, w, h);
+  }
+  pctx.restore();
+  pctx.globalCompositeOperation = 'source-over';
+}
+
+// ---------- drawing ----------
+const W = () => cv.width, H = () => cv.height;
+function cover(src, sw, sh, x = 0, y = 0, w = W(), h = H()) {
+  const s = Math.max(w / sw, h / sh); const dw = sw * s, dh = sh * s;
+  ctx.drawImage(src, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+}
+function contain(src, sw, sh, x, y, w, h) {
+  const s = Math.min(w / sw, h / sh); const dw = sw * s, dh = sh * s;
+  ctx.drawImage(src, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+}
+function stillFrame(im) {
+  // a fitted image over a soft blurred fill, rendered once per image and shape
+  const key = W() + 'x' + H();
+  if (im._cache?.key === key) return im._cache.c;
+  const c = document.createElement('canvas'); c.width = W(); c.height = H(); const g = c.getContext('2d');
+  const s1 = Math.max(W() / im.naturalWidth, H() / im.naturalHeight);
+  g.filter = 'blur(40px) brightness(0.6)';
+  g.drawImage(im, (W() - im.naturalWidth * s1) / 2, (H() - im.naturalHeight * s1) / 2, im.naturalWidth * s1, im.naturalHeight * s1);
+  g.filter = 'none';
+  const s2 = Math.min(W() * 0.94 / im.naturalWidth, H() * 0.94 / im.naturalHeight);
+  g.drawImage(im, (W() - im.naturalWidth * s2) / 2, (H() - im.naturalHeight * s2) / 2, im.naturalWidth * s2, im.naturalHeight * s2);
+  im._cache = {key, c};
+  return c;
+}
+function drawBackground() {
+  const col = kitColors();
+  ctx.fillStyle = S.bg.kind === 'color' ? S.bg.color : '#000';
+  ctx.fillRect(0, 0, W(), H());
+  if (S.bg.kind === 'clip' && clipVideo.videoWidth) cover(clipVideo, clipVideo.videoWidth, clipVideo.videoHeight);
+  else if (S.bg.kind === 'stills' && D.stills[S.slide]) {
+    const im = stillImg(D.stills[S.slide]);
+    if (im.complete && im.naturalWidth) ctx.drawImage(stillFrame(im), 0, 0);
+  } else if (S.bg.kind === 'text') {
+    const g = ctx.createLinearGradient(0, 0, W(), H());
+    g.addColorStop(0, col.secondary); g.addColorStop(1, '#0b0b0d');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W(), H());
+    ctx.fillStyle = col.accent; ctx.fillRect(W() * 0.08, H() * 0.36, Math.max(8, W() * 0.006), H() * 0.2);
+    const fs = Math.round(Math.min(W(), H()) * 0.085);
+    ctx.fillStyle = col.text; ctx.font = headFont(fs); ctx.textBaseline = 'top';
+    wrap(S.text.t1 || 'Your title', W() * 0.1, H() * 0.36, W() * (S.cam.on && S.cam.shape !== 'full' ? 0.5 : 0.8), fs * 1.1);
+    ctx.fillStyle = col.primary; ctx.font = bodyFont(Math.round(fs * 0.42));
+    ctx.fillText(S.text.t2 || '', W() * 0.1, H() * 0.36 + fs * 2.5);
+  }
+}
+function wrap(text, x, y, maxW, lh) {
+  const words = String(text).split(/\s+/); let line = '', n = 0;
+  for (const w of words) { const t = line ? line + ' ' + w : w;
+    if (ctx.measureText(t).width > maxW && line) { ctx.fillText(line, x, y + n * lh); line = w; n++; } else line = t; }
+  if (line) ctx.fillText(line, x, y + n * lh);
+}
+let camBox = null;
+function drawCam() {
+  camBox = null;
+  if (!S.cam.on || !camVideo.videoWidth) return;
+  const shape = S.cam.shape, remove = S.cam.rmbg || shape === 'cutout';
+  buildPerson(remove);
+  const pw = person.width, ph = person.height;
+  if (shape === 'full') { cover(person, pw, ph); camBox = null; return; }
+  const h = H() * S.cam.size;
+  if (shape === 'cutout') {
+    const w = h * pw / ph, x = S.cam.x * W() - w / 2, y = Math.min(H() - h, S.cam.y * H() - h / 2);
+    ctx.drawImage(person, x, y, w, h); camBox = {x, y, w, h}; return;
+  }
+  const d = h * (shape === 'circle' ? 0.7 : 0.62), bw = shape === 'circle' ? d : d * 16 / 9, bh = d;
+  const x = Math.max(0, Math.min(W() - bw, S.cam.x * W() - bw / 2)), y = Math.max(0, Math.min(H() - bh, S.cam.y * H() - bh / 2));
+  const col = kitColors();
+  ctx.save(); ctx.beginPath();
+  if (shape === 'circle') ctx.arc(x + bw / 2, y + bh / 2, bw / 2, 0, Math.PI * 2); else ctx.roundRect(x, y, bw, bh, bh * 0.06);
+  ctx.closePath();
+  ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 30; ctx.fillStyle = remove ? col.secondary : '#000'; ctx.fill(); ctx.shadowBlur = 0;
+  ctx.clip(); cover(person, pw, ph, x, y, bw, bh); ctx.restore();
+  ctx.lineWidth = Math.max(3, bh * 0.012); ctx.strokeStyle = col.primary; ctx.beginPath();
+  if (shape === 'circle') ctx.arc(x + bw / 2, y + bh / 2, bw / 2, 0, Math.PI * 2); else ctx.roundRect(x, y, bw, bh, bh * 0.06);
+  ctx.stroke();
+  camBox = {x, y, w: bw, h: bh};
+}
+function drawText(dt) {
+  const target = S.text.on && S.bg.kind !== 'text' && (S.text.t1 || S.text.t2) ? 1 : 0;
+  S.text.a += Math.sign(target - S.text.a) * Math.min(Math.abs(target - S.text.a), dt / 300);
+  const a = S.text.a; if (a <= 0.001) return;
+  const col = kitColors(), u = Math.min(W(), H());
+  const f1 = Math.round(u * 0.052), f2 = Math.round(u * 0.03);
+  ctx.save(); ctx.globalAlpha = a; ctx.textBaseline = 'top';
+  ctx.font = headFont(f1); const w1 = ctx.measureText(S.text.t1).width;
+  ctx.font = bodyFont(f2); const w2 = ctx.measureText(S.text.t2).width;
+  const pad = u * 0.025, bw = Math.max(w1, w2) + pad * 2, bh = (S.text.t1 ? f1 * 1.25 : 0) + (S.text.t2 ? f2 * 1.4 : 0) + pad * 1.4;
+  let x, y, align = 'left';
+  if (S.text.style === 'lower') { x = W() * 0.06 - (1 - a) * u * 0.04; y = H() * 0.9 - bh; }
+  else if (S.text.style === 'top') { x = W() * 0.06; y = H() * 0.07 - (1 - a) * u * 0.03; }
+  else { x = (W() - bw) / 2; y = (H() - bh) / 2 + (1 - a) * u * 0.03; align = 'center'; }
+  ctx.fillStyle = 'rgba(10,10,12,.72)'; ctx.beginPath(); ctx.roundRect(x, y, bw, bh, u * 0.008); ctx.fill();
+  ctx.fillStyle = col.accent; ctx.fillRect(x, y, Math.max(5, u * 0.006), bh);
+  ctx.textAlign = align; const tx = align === 'center' ? x + bw / 2 : x + pad;
+  let ty = y + pad * 0.7;
+  if (S.text.t1) { ctx.fillStyle = col.text; ctx.font = headFont(f1); ctx.fillText(S.text.t1, tx, ty); ty += f1 * 1.25; }
+  if (S.text.t2) { ctx.fillStyle = col.primary; ctx.font = bodyFont(f2); ctx.fillText(S.text.t2, tx, ty); }
+  ctx.restore();
+}
+let last = performance.now();
+function frame(now) {
+  const dt = now - last; last = now;
+  meter();
+  if (S.mode === 'take') { drawBackground(); drawCam(); drawText(dt); }
+  else if (S.mode === 'vo') voTick();
+  requestAnimationFrame(frame);
+}
+
+// ---------- drag to place yourself ----------
+let drag = null;
+function toCanvas(e) { const r = cv.getBoundingClientRect(); const s = Math.min(r.width / W(), r.height / H());
+  const ox = (r.width - W() * s) / 2, oy = (r.height - H() * s) / 2; return [(e.clientX - r.left - ox) / s, (e.clientY - r.top - oy) / s]; }
+cv.addEventListener('pointerdown', e => { if (!camBox) return; const [x, y] = toCanvas(e);
+  if (x >= camBox.x && x <= camBox.x + camBox.w && y >= camBox.y && y <= camBox.y + camBox.h) { drag = [x - S.cam.x * W(), y - S.cam.y * H()]; cv.setPointerCapture(e.pointerId); } });
+cv.addEventListener('pointermove', e => { const [x, y] = toCanvas(e);
+  if (drag) { S.cam.x = Math.min(1, Math.max(0, (x - drag[0]) / W())); S.cam.y = Math.min(1.2, Math.max(0, (y - drag[1]) / H())); }
+  else cv.style.cursor = camBox && x >= camBox.x && x <= camBox.x + camBox.w && y >= camBox.y && y <= camBox.y + camBox.h ? 'grab' : ''; });
+cv.addEventListener('pointerup', () => { drag = null; savePrefs(); });
+
+// ---------- recording a take ----------
+let rec = null, chunks = [], recStart = 0, clockTimer = null;
+function pickMime(kind) {
+  const list = kind === 'video' ? ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
+                                : ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
+  return list.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+}
+async function countdown() {
+  const c = $('#count');
+  for (const n of [3, 2, 1]) { c.textContent = n; c.classList.remove('hidden'); await new Promise(r => setTimeout(r, 700)); }
+  c.classList.add('hidden');
+}
+function clock(on) {
+  $('#badge').style.display = on ? 'flex' : 'none'; clearInterval(clockTimer);
+  if (on) { recStart = performance.now(); clockTimer = setInterval(() => $('#clock').textContent = fmt((performance.now() - recStart) / 1000), 250); }
+}
+async function startTake() {
+  if (!window.MediaRecorder) return toast('This browser cannot record. Use Safari or Chrome.');
+  await countdown();
+  const stream = cv.captureStream(30);
+  const tracks = [];
+  if (micStream) tracks.push(micStream.getAudioTracks()[0]);
+  if (S.bg.kind === 'clip' && S.bg.sound && clipVideo.src) {
+    // mix the clip's own sound with the mic
+    audioCtx = audioCtx || new AudioContext();
+    const dest = audioCtx.createMediaStreamDestination();
+    if (!clipVideo._src) clipVideo._src = audioCtx.createMediaElementSource(clipVideo);
+    clipVideo.muted = false; clipVideo._src.connect(dest);
+    if (micSrc) micSrc.connect(dest);
+    tracks.length = 0; tracks.push(dest.stream.getAudioTracks()[0]);
+  }
+  tracks.filter(Boolean).forEach(t => stream.addTrack(t));
+  const mimeType = pickMime('video');
+  rec = new MediaRecorder(stream, {mimeType, videoBitsPerSecond: 12_000_000, audioBitsPerSecond: 192_000});
+  chunks = [];
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = () => sendTake(new Blob(chunks, {type: (rec.mimeType || mimeType || 'video/webm').split(';')[0]}));
+  if (S.bg.kind === 'clip') { clipVideo.currentTime = 0; clipVideo.play().catch(() => {}); }
+  rec.start(1000);
+  $('#recbtn').classList.add('on'); $('#recbtn').textContent = '■ Stop'; clock(true);
+}
+function stopTake() {
+  if (!rec || rec.state === 'inactive') return;
+  rec.stop(); clock(false); $('#recbtn').classList.remove('on'); $('#recbtn').textContent = '● Record';
+  if (clipVideo._src) { try { clipVideo._src.disconnect(); } catch {} clipVideo.muted = true; }
+}
+function upload(url, blob, type) {
+  return new Promise((ok, bad) => {
+    const x = new XMLHttpRequest(); x.open('POST', url); x.setRequestHeader('Content-Type', type);
+    $('#upbar').classList.remove('hidden');
+    x.upload.onprogress = e => e.lengthComputable && ($('#upfill').style.width = (100 * e.loaded / e.total) + '%');
+    x.onload = () => { $('#upbar').classList.add('hidden'); let j = {}; try { j = JSON.parse(x.responseText); } catch {}
+      x.status < 300 ? ok(j) : bad(new Error(j.error || x.statusText)); };
+    x.onerror = () => { $('#upbar').classList.add('hidden'); bad(new Error('upload failed')); };
+    x.send(blob);
+  });
+}
+async function waitJob(job, label) {
+  for (;;) { await new Promise(r => setTimeout(r, 1200)); const j = await api(BASE + '/api/job/' + job);
+    if (j.status !== 'running') return j; if (label) $('#uptext').textContent = label; }
+}
+async function sendTake(blob) {
+  if (!blob.size) return toast('Nothing was recorded.');
+  $('#uptext').textContent = 'Saving your take…';
+  try {
+    const q = new URLSearchParams({name: 'Take', after: $('#after').value, transcribe: S.trx ? '1' : '0'});
+    const {job} = await upload(`${BASE}/api/capture/take?${q}`, blob, blob.type);
+    const j = await waitJob(job, S.trx ? 'Adding it to your edit and writing captions…' : 'Adding it to your edit…');
+    if (j.status === 'error') throw new Error(j.error);
+    $('#uptext').innerHTML = `Added to your edit. <a href="./">Open the edit ›</a>`;
+    toast('Take added to your edit'); load();
+  } catch (e) { $('#uptext').textContent = 'Could not save the take: ' + e.message; }
+}
+$('#recbtn').onclick = () => rec && rec.state === 'recording' ? stopTake() : startTake();
+
+// ---------- photo / selfie cut-out ----------
+$('#snap').onclick = async () => {
+  const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+  const frameBlob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  await upload(`${BASE}/api/capture/still?name=${encodeURIComponent('Frame ' + stamp + '.png')}`, frameBlob, 'image/png');
+  if (S.cam.on && camVideo.videoWidth && (S.cam.rmbg || S.cam.shape === 'cutout')) {
+    let saved = false;
+    if (D.cutout) {  // Apple Vision on the Mac gives the cleanest edges
+      const raw = document.createElement('canvas'); raw.width = camVideo.videoWidth; raw.height = camVideo.videoHeight;
+      const g = raw.getContext('2d'); if (S.cam.mirror) { g.translate(raw.width, 0); g.scale(-1, 1); } g.drawImage(camVideo, 0, 0);
+      const jb = await new Promise(r => raw.toBlob(r, 'image/jpeg', 0.95));
+      try { await upload(`${BASE}/api/capture/still?cutout=1&name=${encodeURIComponent('Selfie ' + stamp)}`, jb, 'image/jpeg'); saved = true; } catch {}
+    }
+    if (!saved) { buildPerson(true); const pb = await new Promise(r => person.toBlob(r, 'image/png'));
+      await upload(`${BASE}/api/capture/still?name=${encodeURIComponent('Selfie ' + stamp + ' cutout.png')}`, pb, 'image/png'); }
+  }
+  toast('Photo saved to Images'); load();
+};
+
+// ---------- voiceover on the edit ----------
+let voRec = null, voAt = 0, voChunks = [];
+function voTick() {
+  $('#votime').textContent = fmt(pv.currentTime || 0);
+  const len = D.cut_length || pv.duration || 1;
+  $('#ph').style.left = (100 * (pv.currentTime || 0) / len) + '%';
+}
+function renderVO() {
+  const len = D.cut_length || 1;
+  $('#lane').innerHTML = D.voiceovers.map(v => `<b style="left:${100 * v.at / len}%;width:${Math.max(0.4, 100 * v.dur / len)}%" title="Voiceover at ${fmt(v.at)}"></b>`).join('') + '<div class="ph" id="ph"></div>';
+  $('#volist').innerHTML = D.voiceovers.length ? D.voiceovers.map(v => `<div class="vo" data-id="${esc(v.id)}">
+      <span class="t" data-seek="${v.at}" title="Play from here">${fmt(v.at)}</span>
+      <input type="range" min="-20" max="10" step="0.5" value="${v.db}" data-db title="Level ${v.db} dB">
+      <button class="ghost" data-del title="Delete">✕</button></div>`).join('')
+    : '<p class="tip" style="margin:0">None yet. Move to a moment in the edit and press record.</p>';
+}
+$('#volist').addEventListener('click', async e => {
+  const row = e.target.closest('[data-id]'); if (!row) return;
+  if (e.target.closest('[data-seek]')) { pv.currentTime = +e.target.dataset.seek; pv.play(); return; }
+  if (e.target.closest('[data-del]')) { D.voiceovers = (await api(BASE + '/api/capture/voiceover/update', {id: row.dataset.id, delete: true})).voiceovers; renderVO(); }
+});
+$('#volist').addEventListener('change', async e => {
+  const row = e.target.closest('[data-id]'); if (!row || !e.target.matches('[data-db]')) return;
+  D.voiceovers = (await api(BASE + '/api/capture/voiceover/update', {id: row.dataset.id, db: +e.target.value})).voiceovers;
+});
+$('#lane').addEventListener('click', e => { const r = $('#lane').getBoundingClientRect(); pv.currentTime = (D.cut_length || pv.duration || 0) * (e.clientX - r.left) / r.width; });
+$('#voplay').onclick = () => pv.paused ? pv.play() : pv.pause();
+pv.onplay = () => $('#voplay').textContent = '❚❚ Pause'; pv.onpause = () => $('#voplay').textContent = '▶ Play';
+$('#edvol').oninput = e => pv.volume = +e.target.value;
+async function preparePreview(force) {
+  if (D.preview && !force) { pv.src = BASE + '/renders/roughcut_preview.mp4?v=' + D.preview; message(''); return; }
+  if (!D.clips.length) { message('Your edit is empty. Add clips in the edit, or make a slideshow first.'); return; }
+  message('Making a preview of your edit to talk over…');
+  try { const {job} = await api(BASE + '/api/render', {}); const j = await waitJob(job);
+    if (j.status === 'error') throw new Error(j.error);
+    D.preview = Date.now(); pv.src = BASE + '/renders/roughcut_preview.mp4?v=' + D.preview; message('');
+  } catch (e) { message('Could not make the preview: ' + e.message); }
+}
+$('#mkprev').onclick = () => preparePreview(true);
+async function startVO() {
+  if (!micStream) return toast('Choose a microphone first.');
+  if (!pv.src) return toast('The preview is not ready yet.');
+  pv.pause(); await countdown();
+  voChunks = []; const mimeType = pickMime('audio');
+  voRec = new MediaRecorder(new MediaStream(micStream.getAudioTracks()), mimeType ? {mimeType} : {});
+  voRec.ondataavailable = e => e.data.size && voChunks.push(e.data);
+  voRec.onstop = () => sendVO(new Blob(voChunks, {type: (voRec.mimeType || 'audio/webm').split(';')[0]}), voAt);
+  voRec.onstart = () => { voAt = pv.currentTime; pv.volume = +$('#edvol').value; pv.play(); };
+  voRec.start(500);
+  $('#vobtn').classList.add('on'); $('#vobtn').textContent = '■ Stop'; clock(true);
+}
+function stopVO() { if (!voRec || voRec.state === 'inactive') return; voRec.stop(); pv.pause(); clock(false);
+  $('#vobtn').classList.remove('on'); $('#vobtn').textContent = '● Record voiceover from here'; }
+pv.onended = () => stopVO();
+async function sendVO(blob, at) {
+  $('#uptext').textContent = 'Saving your voiceover…';
+  try { const {job} = await upload(`${BASE}/api/capture/voiceover?at=${at.toFixed(3)}`, blob, blob.type);
+    const j = await waitJob(job); if (j.status === 'error') throw new Error(j.error);
+    $('#uptext').textContent = 'Voiceover saved. It plays in the edit (turn on the mix) and in your export.'; load();
+  } catch (e) { $('#uptext').textContent = 'Could not save the voiceover: ' + e.message; }
+}
+$('#vobtn').onclick = () => voRec && voRec.state === 'recording' ? stopVO() : startVO();
+
+// ---------- slideshow ----------
+$('#secs').oninput = e => { S.secs = +e.target.value; $('#secsv').textContent = S.secs + ' s'; };
+$('#mkshow').onclick = async () => {
+  if (!D.stills.length) return toast('Add some images first.');
+  $('#mkshow').disabled = true; $('#uptext').textContent = 'Making the slideshow…';
+  try { const {job} = await api(BASE + '/api/capture/slideshow', {stills: D.stills.filter(s => !s.cutout).map(s => s.name),
+      seconds: S.secs, zoom: S.zoom, aspect: S.sshape, after: $('#after').value});
+    const j = await waitJob(job, 'Making the slideshow…'); if (j.status === 'error') throw new Error(j.error);
+    $('#uptext').innerHTML = `Slideshow added to your edit. <a href="./">Open the edit ›</a> or record a voiceover over it.`; load();
+  } catch (e) { $('#uptext').textContent = 'Could not make the slideshow: ' + e.message; }
+  $('#mkshow').disabled = false;
+};
+
+// ---------- controls ----------
+function savePrefs() { localStorage.setItem('obcine-studio', JSON.stringify({cam: S.cam, aspect: S.aspect, text: {...S.text, a: 0}, bg: {kind: S.bg.kind, color: S.bg.color}, trx: S.trx})); }
+function loadPrefs() { try { const p = JSON.parse(localStorage.getItem('obcine-studio') || '{}');
+  Object.assign(S.cam, p.cam || {}); Object.assign(S.text, p.text || {}, {a: 0}); Object.assign(S.bg, p.bg || {}); if (p.aspect) S.aspect = p.aspect; if (p.trx != null) S.trx = p.trx; } catch {} }
+loadPrefs();
+function setAspect(a) { S.aspect = a; [cv.width, cv.height] = ASPECT[a]; $('#stage').style.aspectRatio = a.replace(':', ' / ');
+  $('#stage').style.maxWidth = a === '16:9' ? '' : `calc((100vh - 230px) * ${ASPECT[a][0] / ASPECT[a][1]})`; savePrefs(); }
+function setBg(k) { S.bg.kind = k;
+  $$('.bg-clip').forEach(x => x.classList.toggle('hidden', k !== 'clip')); $$('.bg-color').forEach(x => x.classList.toggle('hidden', k !== 'color'));
+  $$('.bg-text').forEach(x => x.classList.toggle('hidden', k !== 'text'));
+  $('#bgkind').querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x.dataset.v === k));
+  renderStills(); savePrefs(); }
+segc('shape', S.cam.shape, v => { S.cam.shape = v; if (v === 'cutout') initSeg(); $('#rmbg').parentElement.parentElement.classList.toggle('hidden', v === 'cutout'); savePrefs(); });
+segc('bgkind', null, setBg); setBg(S.bg.kind);
+segc('tstyle', S.text.style, v => { S.text.style = v; savePrefs(); });
+segc('aspect', S.aspect, setAspect);
+segc('sshape', '16:9', v => S.sshape = v);
+tog('camon', S.cam.on, v => { S.cam.on = v; savePrefs(); });
+tog('rmbg', S.cam.rmbg, v => { S.cam.rmbg = v; $('#rmbgtxt').textContent = v ? 'Removed' : 'Kept'; if (v) initSeg(); savePrefs(); });
+$('#rmbgtxt').textContent = S.cam.rmbg ? 'Removed' : 'Kept';
+tog('mirror', S.cam.mirror, v => { S.cam.mirror = v; });
+tog('texton', S.text.on, v => { S.text.on = v; savePrefs(); });
+tog('clipsnd', false, v => S.bg.sound = v);
+tog('trx', S.trx, v => { S.trx = v; savePrefs(); });
+tog('zoom', true, v => S.zoom = v);
+$('#size').value = S.cam.size; $('#size').oninput = e => { S.cam.size = +e.target.value; savePrefs(); };
+$('#t1').value = S.text.t1; $('#t2').value = S.text.t2;
+$('#t1').oninput = e => { S.text.t1 = e.target.value; savePrefs(); };
+$('#t2').oninput = e => { S.text.t2 = e.target.value; savePrefs(); };
+$('#bgcol').value = S.bg.color; $('#bgcol').oninput = e => { S.bg.color = e.target.value; savePrefs(); };
+$('#clipsel').onchange = e => setClip(e.target.value);
+$('#after').onchange = e => S.after = e.target.value;
+
+function setMode(m) {
+  if ((rec && rec.state === 'recording') || (voRec && voRec.state === 'recording')) return;
+  S.mode = m;
+  $$('.take-only').forEach(x => x.classList.toggle('hidden', m !== 'take'));
+  $$('.vo-only').forEach(x => x.classList.toggle('hidden', m !== 'vo'));
+  $$('.slides-only').forEach(x => x.classList.toggle('hidden', m !== 'slides'));
+  $('#sec-source').classList.toggle('hidden', m === 'slides');
+  $('#sec-stills').classList.toggle('hidden', m === 'vo');
+  $('#tr-take').classList.toggle('hidden', m !== 'take'); $('#tr-vo').classList.toggle('hidden', m !== 'vo');
+  $('#lane').classList.toggle('hidden', m !== 'vo'); $('#keys').classList.toggle('hidden', m !== 'take');
+  cv.classList.toggle('hidden', m === 'vo'); pv.classList.toggle('hidden', m !== 'vo');
+  if (m === 'vo') { $('#stage').style.aspectRatio = '16 / 9'; preparePreview(false); } else { setAspect(m === 'slides' ? '16:9' : S.aspect); message(''); }
+  if (m === 'slides') { S.bg.kind = 'stills'; S.cam.on = false; } else if (m === 'take') { S.cam.on = $('#camon').classList.contains('on'); setBg(S.bg.kind); }
+  if (m !== 'vo') pv.pause();
+}
+segc('mode', 'take', setMode);
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, textarea, select')) return;
+  if (e.key === 'ArrowRight') { step(1); e.preventDefault(); }
+  else if (e.key === 'ArrowLeft') { step(-1); e.preventDefault(); }
+  else if (e.key.toLowerCase() === 't' && S.mode === 'take') $('#texton').click();
+  else if (e.key.toLowerCase() === 'r') (S.mode === 'vo' ? $('#vobtn') : S.mode === 'take' ? $('#recbtn') : null)?.click();
+  else if (e.key === ' ' && S.mode === 'vo') { e.preventDefault(); $('#voplay').click(); }
+});
+window.addEventListener('beforeunload', e => { if ((rec && rec.state === 'recording') || (voRec && voRec.state === 'recording')) { e.preventDefault(); e.returnValue = ''; } });
+
+// ---------- start ----------
+(async () => {
+  await load().catch(e => message('Could not load the project: ' + e.message));
+  if (!navigator.mediaDevices?.getUserMedia) { message('This browser cannot use cameras here. Open obCINE in Safari or Chrome.'); }
+  else {
+    try { const s = await navigator.mediaDevices.getUserMedia({video: true, audio: true}); s.getTracks().forEach(t => t.stop()); }
+    catch (e) { message('obCINE needs permission for the camera and microphone. Allow it in the prompt, or in System Settings › Privacy & Security.'); }
+    await devices(); await openCam(); await openMic();
+  }
+  if (S.cam.rmbg || S.cam.shape === 'cutout') initSeg();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -4,9 +4,11 @@
 //   obcine-helper sounds   <audio>            -> JSON: sound classes per window (SoundAnalysis)
 //   obcine-helper subjects <video> [every_s]  -> JSON: faces / people / salient boxes (Vision)
 //   obcine-helper isolate  <in.wav> <out.wav> -> keeps voices, removes music/noise (AUSoundIsolation)
+//   obcine-helper cutout   <in.jpg> <out.png> -> person cut-out with a transparent background (Vision)
 //   obcine-helper check                       -> JSON: which features work on this Mac
 import AVFoundation
 import AudioToolbox
+import CoreImage
 import CoreMedia
 import Foundation
 import SoundAnalysis
@@ -166,15 +168,38 @@ func isolate(_ inPath: String, _ outPath: String) {
 
 // MARK: main -----------------------------------------------------------------
 
+// Person cut-out of a still (a selfie from the record studio) as a transparent PNG.
+func cutout(_ inPath: String, _ outPath: String) {
+    guard let image = CIImage(contentsOf: URL(fileURLWithPath: inPath)) else { fail("cannot read \(inPath)") }
+    let req = VNGeneratePersonSegmentationRequest()
+    req.qualityLevel = .accurate
+    req.outputPixelFormat = kCVPixelFormatType_OneComponent8
+    do { try VNImageRequestHandler(ciImage: image, options: [:]).perform([req]) } catch { fail("segmentation failed: \(error)") }
+    guard let buf = req.results?.first?.pixelBuffer else { fail("no person found") }
+    var mask = CIImage(cvPixelBuffer: buf)
+    mask = mask.transformed(by: CGAffineTransform(scaleX: image.extent.width / mask.extent.width,
+                                                  y: image.extent.height / mask.extent.height))
+    let clear = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: image.extent)
+    guard let blend = CIFilter(name: "CIBlendWithMask", parameters: [
+        kCIInputImageKey: image, kCIInputBackgroundImageKey: clear, kCIInputMaskImageKey: mask]),
+          let out = blend.outputImage else { fail("blend failed") }
+    do {
+        try CIContext().writePNGRepresentation(of: out.cropped(to: image.extent), to: URL(fileURLWithPath: outPath),
+                                               format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+    } catch { fail("write failed: \(error)") }
+    emit(["ok": true, "path": outPath])
+}
+
 let args = CommandLine.arguments
-guard args.count >= 2 else { fail("usage: obcine-helper sounds|subjects|isolate|check …") }
+guard args.count >= 2 else { fail("usage: obcine-helper sounds|subjects|isolate|cutout|check …") }
 switch args[1] {
 case "sounds" where args.count >= 3: sounds(args[2])
 case "subjects" where args.count >= 3: subjects(args[2], every: args.count >= 4 ? Double(args[3]) ?? 0.5 : 0.5)
 case "isolate" where args.count >= 4: isolate(args[2], args[3])
+case "cutout" where args.count >= 4: cutout(args[2], args[3])
 case "check":
     var soundOK = false
     if (try? SNClassifySoundRequest(classifierIdentifier: .version1)) != nil { soundOK = true }
-    emit(["sounds": soundOK, "subjects": true, "isolate": hasIsolation()])
-default: fail("usage: obcine-helper sounds|subjects|isolate|check …")
+    emit(["sounds": soundOK, "subjects": true, "isolate": hasIsolation(), "cutout": true])
+default: fail("usage: obcine-helper sounds|subjects|isolate|cutout|check …")
 }
