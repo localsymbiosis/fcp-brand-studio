@@ -128,8 +128,8 @@
     <div class="panel sec" id="sec-stills">
       <h3>Images <span class="spacer"></span><span class="dim" style="font-size:12px" id="stillcount"></span></h3>
       <div class="stills" id="stills"></div>
-      <input type="file" id="files" accept="image/*,.heic,.heif" multiple class="hidden">
-      <p class="tip">Click an image to show it. While recording, <kbd>←</kbd><kbd>→</kbd> step through them like a presentation.</p>
+      <input type="file" id="files" accept="image/*,.heic,.heif,.pdf,.key,.pptx,.ppt,.odp" multiple class="hidden">
+      <p class="tip">Add images or a whole presentation (PDF, Keynote, PowerPoint). Click an image to show it. While recording, <kbd>←</kbd><kbd>→</kbd> step through them like a presentation.</p>
       <div class="slides-only hidden">
         <div class="field"><span>Each image</span><div style="display:flex;gap:8px;align-items:center"><input type="range" id="secs" min="1" max="12" step="0.5" value="4"><span id="secsv" style="width:40px">4 s</span></div></div>
         <div class="field"><span>Slow zoom</span><div><span class="toggle on" id="zoom"></span></div></div>
@@ -218,6 +218,15 @@ async function load() {
     D.clips.map((c, i) => `<option value="${esc(c.id)}">After clip ${i + 1}: ${esc(c.text || c.media)}</option>`).join('');
   $('#after').value = S.after;
   renderStills(); renderVO();
+  if (D.mode === 'presentation' && !localStorage.getItem('obcine-studio-pres')) {
+    // first visit to a presentation: slides behind you, you in a circle in the corner
+    localStorage.setItem('obcine-studio-pres', '1');
+    Object.assign(S.cam, {shape: 'circle', size: 0.32, x: 0.86, y: 0.8});
+    $('#shape').querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x.dataset.v === 'circle'));
+    $('#size').value = S.cam.size;
+    if (D.stills.length) setBg('stills');
+    message('Your slides are behind you. Press R to record, and ← → to change slides while you talk.');
+  } else if (D.mode === 'presentation' && D.stills.length && S.bg.kind !== 'stills') setBg('stills');
 }
 function setClip(id) {
   S.bg.clip = id || null;
@@ -250,9 +259,15 @@ $('#stills').addEventListener('click', async e => {
 $('#files').addEventListener('change', async e => {
   const files = [...e.target.files]; e.target.value = '';
   for (const [i, f] of files.entries()) {
-    $('#uptext').textContent = `Adding image ${i + 1} of ${files.length}…`;
-    try { await upload(`${BASE}/api/capture/still?name=${encodeURIComponent(f.name)}`, f, f.type || 'application/octet-stream'); }
-    catch (err) { toast(`${f.name}: ${err.message}`); }
+    const deck = /\.(pdf|key|pptx?|odp)$/i.test(f.name);
+    $('#uptext').textContent = deck ? `Opening ${f.name}…` : `Adding image ${i + 1} of ${files.length}…`;
+    try {
+      if (deck) {
+        const r = await upload(`${BASE}/api/capture/slides?name=${encodeURIComponent(f.name)}`, f, 'application/octet-stream');
+        const j = await waitJob(r.job, `Turning ${f.name} into slides…`); if (j.status === 'error') throw new Error(j.error);
+        toast(`${j.added} slides added`); setBg('stills');
+      } else await upload(`${BASE}/api/capture/still?name=${encodeURIComponent(f.name)}`, f, f.type || 'application/octet-stream');
+    } catch (err) { toast(`${f.name}: ${err.message}`); }
   }
   $('#uptext').textContent = ''; await load();
 });

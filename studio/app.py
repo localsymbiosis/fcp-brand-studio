@@ -156,6 +156,7 @@ class Library:
                         "job": self.job(p), "approved": bool(rc and rc.get("approved")),
                         "stats": summarize(rc) if rc else None,
                         "questions": len(p.brief.get("survey_questions") or []),
+                        "mode": p.brief.get("mode") or "talking",
                         "missing": len(relink.missing(p))})
         return out
 
@@ -164,10 +165,21 @@ class Library:
         slug, i = name, 2
         while (self.root / slug).exists():
             slug, i = f"{name} {i}", i + 1
+        from . import modes
+        mode = data.get("mode") if data.get("mode") in modes.MODES else "talking"
+        src_music = data.get("music_source") if data.get("music_source") in modes.MUSIC_SOURCES \
+            else modes.MODES[mode]["music"]
         footage = as_list(data.get("footage"))
-        if not footage or not all(Path(f).expanduser().exists() and allowed_path(Path(f).expanduser())
-                                  for f in footage):
+        slides = as_list(data.get("slides"))
+        song = (data.get("song") or "").strip()
+        ok = lambda f: Path(f).expanduser().exists() and allowed_path(Path(f).expanduser())  # noqa: E731
+        if mode == "presentation":
+            if not slides or not all(ok(f) for f in slides):
+                raise ValueError("Choose your presentation (PDF, Keynote or PowerPoint) or slide images.")
+        if (footage or mode != "presentation") and (not footage or not all(ok(f) for f in footage)):
             raise ValueError("Choose the clips (or a folder) on this Mac or an attached drive.")
+        if src_music == "own" and not (song and ok(song)):
+            raise ValueError("Choose your song, or pick another music option.")
         p = Project.init(self.root / slug)
         brief = p.read_json(p.brief_path)
         brief.update(title=data.get("title") or slug,
@@ -179,7 +191,9 @@ class Library:
                      target_length_s=data.get("target_length_s") or None,
                      pick_best=data.get("pick_best", True),
                      performance=data.get("performance") or "quiet",
-                     brand_kit=data.get("brand_kit") or None)
+                     brand_kit=data.get("brand_kit") or None,
+                     mode=mode, music_source=src_music, music=src_music != "none",
+                     song_start=data.get("song_start") if data.get("song_start") in ("auto", "beginning") else "auto")
         p.write_json(p.brief_path, brief)
         counts = {"raw": link_paths(footage, p.dir("raw"), skip=self.root)}
         for key in ("references", "broll"):
@@ -187,9 +201,9 @@ class Library:
                 counts[key] = link_paths(as_list(data[key]), p.dir(key), skip=self.root)
         p.write_json(p.work / "source.json", {
             "footage": footage, "references": data.get("references"),
-            "broll": data.get("broll"), "counts": counts,
+            "broll": data.get("broll"), "counts": counts, "song": song or None, "slides": slides or None,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S")})
-        if not counts["raw"]:
+        if not counts["raw"] and mode != "presentation":
             shutil.rmtree(p.root, ignore_errors=True)
             raise ValueError("None of the chosen items are video or audio files.")
         return p
@@ -258,11 +272,17 @@ class Library:
             quiet = p.brief.get("performance", "quiet") != "fast"
             os.environ["STUDIO_QUIET"] = "1" if quiet else "0"
             save()
+            from . import modes
+            mode = modes.mode_of(p.brief)
+            if mode == "presentation":
+                return self._run_slides(p, state, save, log, prog)
             prog("ingest")(0)
             ingest_mod.ingest(p, log=log, progress=prog("ingest"))
             prog("analyze")(0)
             from . import analyze as an_mod
             an_mod.analyze(p, log=log, progress=prog("analyze"), force=redo)
+            if not modes.MODES[mode]["transcribe"]:
+                return self._run_beat(p, state, save, log, prog)
             prog("transcribe")(0)
             backend, model = tr_mod.best_backend(quiet)
             log(f"speech model: {backend} / {model} (first run downloads it)")
@@ -272,7 +292,10 @@ class Library:
             rc = parse_mod.parse(p, log=log)
             prog("music")(0)
             try:
-                auto_music(p, log=log)
+                if modes.music_source(p.brief) == "own":
+                    own_song_for_talk(p, log=log)
+                else:
+                    auto_music(p, log=log)
             except Exception as e:  # noqa: BLE001 - music is optional
                 log(f"music: {e}")
             rc = p.read_json(p.roughcut_path)
@@ -293,16 +316,108 @@ class Library:
             self.busy.release()
 
 
-def auto_music(p: Project, log=print) -> dict | None:
+    def _run_beat(self, p: Project, state: dict, save, log, prog) -> None:
+        """Music video / no talking: no transcription. Get the song (theirs,
+        Epidemic's or none) and cut the footage to it."""
+        from . import modes
+        prog("music")(0)
+        src = modes.music_source(p.brief)
+        snd = load_sound_safe(p)
+        if src == "own" and not snd.get("track"):
+            song = p.read_json(p.work / "source.json", {}).get("song")
+            if song:
+                try:
+                    t = modes.use_own_song(p, Path(song))
+                    log(f"song: {t['title']} ({t['bpm']:.0f} BPM, {t['duration']:.0f}s)")
+                except (OSError, ValueError) as e:  # moved or unreadable: cut without it
+                    log(f"song: {e}")
+        elif src == "epidemic" and not snd.get("track"):
+            try:
+                auto_music(p, log=log, length=float(p.brief.get("target_length_s") or 60))
+            except Exception as e:  # noqa: BLE001 - fall back to a cut without music
+                log(f"music: {e}")
+        rc = modes.build_cut(p, log=log)
+        s = summarize(rc)
+        has = bool(load_sound_safe(p).get("track"))
+        state.update(status="done", progress=1.0, stage="review", finished=time.time(),
+                     message=f"{'Beat edit' if has else 'Edit'} ready: {len(rc['clips'])} shots, "
+                             f"{s['cut_s']:.0f} s{' on the beat' if has else ''}")
+        save()
+
+    def _run_slides(self, p: Project, state: dict, save, log, prog) -> None:
+        """Presentation: slides become stills for the Record studio, and any
+        clips chosen too are prepared as usual (no rough cut until you record)."""
+        from . import capture, modes
+        prog("ingest")(0)
+        have = {s["name"] for s in capture.list_stills(p)}
+        if not any(n for n in have if not n.endswith("cutout.png")):
+            for f in p.read_json(p.work / "source.json", {}).get("slides") or []:
+                modes.import_slides(p, Path(f), log=log)
+        if any(p.dir("raw").iterdir()):
+            ingest_mod.ingest(p, log=log, progress=prog("ingest"))
+        src = modes.music_source(p.brief)
+        if not load_sound_safe(p).get("track"):
+            try:
+                if src == "own" and p.read_json(p.work / "source.json", {}).get("song"):
+                    modes.use_own_song(p, Path(p.read_json(p.work / "source.json", {})["song"]))
+                elif src == "epidemic":
+                    auto_music(p, log=log, length=float(p.brief.get("target_length_s") or 60))
+            except Exception as e:  # noqa: BLE001 - music is optional
+                log(f"music: {e}")
+        n = len([s for s in capture.list_stills(p) if not s["cutout"]])
+        state.update(status="done", progress=1.0, stage="record", finished=time.time(), slides=n,
+                     message=f"{n} slides ready. Open Record to narrate over them.")
+        save()
+
+
+def own_song_for_talk(p: Project, log=print) -> None:
+    """Talking video with the user's own song under it: cuts move to its beat."""
+    from . import modes
+    from . import music as mu
+    snd = mu.load_sound(p)
+    if snd.get("track"):
+        t = snd["track"]
+    else:
+        song = p.read_json(p.work / "source.json", {}).get("song")
+        if not song:
+            return
+        t = modes.use_own_song(p, Path(song))
+    rc = p.read_json(p.roughcut_path)
+    snd = mu.load_sound(p)
+    if rc and snd.get("beats"):
+        media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
+        moved = mu.snap_to_beats(rc, media, snd["beats"], mu.beat_offset(snd), every=snd.get("snap_every") or 1)
+        p.write_json(p.roughcut_path, rc)
+        log(f"music: {t['title']} (your song); {moved} cuts on the beat")
+
+
+def load_sound_safe(p: Project) -> dict:
+    from . import music as mu
+    return mu.load_sound(p)
+
+
+def auto_music(p: Project, log=print, length: float | None = None) -> dict | None:
     """If Epidemic Sound is connected and the project wants music, pick the
     best match for the brief, fit it to the cut's length and snap the cuts to
     its beat."""
     from . import music as mu
     from . import render as render_mod
     from . import styles as styles_mod
-    if not mu.get_key() or p.brief.get("music") is False:
-        return None
+    from . import modes
     sound = mu.load_sound(p)
+    if not sound.get("track") and (not mu.get_key() or modes.music_source(p.brief) != "epidemic"):
+        return None
+    if length and sound.get("track"):
+        return sound["track"]
+    if length:  # no cut yet (music video / no talking): find a song for the wanted length
+        found = mu.search_music(mu.Epidemic(), mu.music_query(p.brief), n=6)
+        if not found:
+            return None
+        track = mu.fetch_track(mu.Epidemic(), found[0], mu.music_dir(p))
+        bt = mu.beat_times(mu.music_dir(p) / track["file"], track.get("bpm"))
+        mu.save_sound(p, {"track": track, "beats": bt["beats"], "suggestions": found, "music": True})
+        log(f"music: {track['title']}")
+        return track
     rc = p.read_json(p.roughcut_path)
     if sound.get("track"):  # re-run: keep the chosen music, re-time the new cut to it
         if sound.get("beats"):
@@ -395,6 +510,12 @@ def choose_folder(prompt: str = "Choose the folder with your footage") -> str | 
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
     path = r.stdout.strip()
     return path.rstrip("/") or None if r.returncode == 0 else None
+
+
+FILE_TYPES = {"media": ("public.movie", "public.audio"), "song": ("public.audio",),
+              "slides": ("com.adobe.pdf", "public.presentation", "com.apple.iwork.keynote.key",
+                         "org.openxmlformats.presentationml.presentation", "com.microsoft.powerpoint.ppt",
+                         "public.image")}
 
 
 def choose_files(prompt: str, types=("public.movie", "public.audio"), multiple: bool = True) -> list[str]:
@@ -567,7 +688,10 @@ class AppHandler(Handler):
                 return self._json({"ok": True})
             if path == "/api/choose-files":
                 prompt = str(data.get("prompt") or "Choose your clips")[:120].replace('"', "'")
-                return self._json({"files": describe_files(choose_files(prompt))})
+                kind = data.get("kind")
+                types = FILE_TYPES.get(kind, FILE_TYPES["media"])
+                files = choose_files(prompt, types=types, multiple=kind not in ("song",))
+                return self._json({"files": describe_files(files)})
             if path == "/api/describe-files":
                 return self._json({"files": describe_files([f for f in as_list(data.get("paths"))
                                                             if allowed_path(Path(f))])})

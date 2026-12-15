@@ -216,6 +216,7 @@ class Handler(BaseHTTPRequestHandler):
             prev = p.work / "renders" / "roughcut_preview.mp4"
             return self._json({
                 "title": p.brief.get("title") or p.root.name,
+                "mode": p.brief.get("mode") or "talking",
                 "stills": capture.list_stills(p),
                 "voiceovers": snd.get("voiceovers") or [],
                 "media": [{k: m.get(k) for k in ("id", "path", "duration", "width", "height")}
@@ -363,6 +364,8 @@ class Handler(BaseHTTPRequestHandler):
                 bt = music.beat_times(music.music_dir(p) / t["file"], t.get("bpm"))
                 music.save_sound(p, {"track": t, "beats": bt["beats"], "music_offset": 0.0, "music_start": 0.0,
                                     "music_len": None, "music": True})
+                from . import modes
+                modes._set_brief(p, music_source="epidemic", music=True)
                 moved = 0
                 if not fit and rc:  # the music leads: move every cut onto its beat
                     media = {m["id"]: m for m in p.read_json(p.media_index_path, [])}
@@ -405,11 +408,21 @@ class Handler(BaseHTTPRequestHandler):
                                         every=int(data.get("every") or snd.get("snap_every") or 1))
             p.write_json(p.roughcut_path, rc)
             return self._json({"moved": moved, "roughcut": rc, "stats": summarize(rc)})
+        if path == "/api/sound/remove":
+            from . import modes
+            modes.remove_music(p)
+            return self._json(sound_state(p))
         if path == "/api/sound/beatcut":
-            from . import beatcut
+            from . import beatcut, modes
 
             def beat():
-                snd = music.save_sound(p, {"shot_beats": int(data.get("shot_beats") or 0), "default_audio": "mute"})
+                snd = music.save_sound(p, {"shot_beats": int(data.get("shot_beats") or 0)})
+                if not snd.get("track"):  # no song: an even pace over the clips' own sound
+                    if modes.mode_of(p.brief) not in ("music_video", "broll"):
+                        raise ValueError("Pick a song first: the beat edit follows its beat.")
+                    rc = modes.build_cut(p, log=lambda *_: None)
+                    return {"roughcut": rc, "stats": summarize(rc)}
+                snd = music.save_sound(p, {"default_audio": "mute"})
                 rc = beatcut.build(p, snd, snd["shot_beats"], log=lambda *_: None)
                 return {"roughcut": rc, "stats": summarize(rc)}
             return self._json({"job": run_job(self.jobs, "beatcut", beat)})
@@ -462,6 +475,31 @@ class Handler(BaseHTTPRequestHandler):
                                                   transcribe=q.get("transcribe", "1") == "1", log=lambda *_: None)
                     return {"clip": clip["id"], "file": f.name}
                 return self._json({"job": run_job(self.jobs, "take", take)})
+            if path == "/api/capture/song":  # your own song, from the Sound panel
+                from . import modes
+                capture.receive(self.rfile, n, tmp)
+                name = q.get("name") or f"Song{ext}"
+
+                def song():
+                    try:
+                        t = modes.use_own_song(p, tmp, title=Path(name).stem)
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                    return {"track": t}
+                return self._json({"job": run_job(self.jobs, "music", song)})
+            if path == "/api/capture/slides":  # a PDF / Keynote / PowerPoint file, one still per slide
+                from . import modes
+                name = Path(q.get("name") or f"Slides{ext}").name
+                tmp = tmp.with_name(capture.safe_name(Path(name).stem, "Slides") + Path(name).suffix.lower())
+                capture.receive(self.rfile, n, tmp)
+
+                def slides():
+                    try:
+                        got = modes.import_slides(p, tmp, log=lambda *_: None)
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                    return {"added": len(got), "stills": capture.list_stills(p)}
+                return self._json({"job": run_job(self.jobs, "slides", slides)})
             data = self._body()
             if path == "/api/capture/slideshow":
                 def show():
@@ -612,6 +650,7 @@ def sound_state(p: Project) -> dict:
             "epidemic": bool(music.get_key()), "key_link": music.KEY_LINK, "caps": caps,
             "events": events, "modes": modes, "sfx_ideas": music.sfx_ideas(all_events),
             "formats": p.brief.get("formats") or ["16:9"],
+            "mode": p.brief.get("mode") or "talking",
             "query": snd.get("query") or music.music_query(p.brief),
             "look": edit.resolve(snd, p.brief), "auto_style": edit.auto_style(p.brief),
             "styles": {k: v["label"] for k, v in edit.STYLES.items()},

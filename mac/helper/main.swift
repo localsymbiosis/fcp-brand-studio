@@ -5,12 +5,16 @@
 //   obcine-helper subjects <video> [every_s]  -> JSON: faces / people / salient boxes (Vision)
 //   obcine-helper isolate  <in.wav> <out.wav> -> keeps voices, removes music/noise (AUSoundIsolation)
 //   obcine-helper cutout   <in.jpg> <out.png> -> person cut-out with a transparent background (Vision)
+//   obcine-helper pdfpages <in.pdf> <outdir> [width] -> page-001.png … one image per page (PDFKit)
 //   obcine-helper check                       -> JSON: which features work on this Mac
+import AppKit
 import AVFoundation
 import AudioToolbox
 import CoreImage
 import CoreMedia
 import Foundation
+import ImageIO
+import PDFKit
 import SoundAnalysis
 import Vision
 
@@ -190,6 +194,28 @@ func cutout(_ inPath: String, _ outPath: String) {
     emit(["ok": true, "path": outPath])
 }
 
+// Every page of a PDF (an exported presentation) as a PNG, width px wide, on white.
+// thumbnail(of:for:) applies the page's rotation, so turned pages come out upright.
+func pdfpages(_ inPath: String, _ outDir: String, width: Int) {
+    guard let doc = PDFDocument(url: URL(fileURLWithPath: inPath)) else { fail("cannot read \(inPath)") }
+    var written = 0
+    for i in 0..<doc.pageCount {
+        guard let page = doc.page(at: i) else { continue }
+        let box = page.bounds(for: .mediaBox)
+        let turned = page.rotation % 180 != 0
+        let (bw, bh) = turned ? (box.height, box.width) : (box.width, box.height)
+        let size = NSSize(width: CGFloat(width), height: (CGFloat(width) * bh / max(1, bw)).rounded())
+        let img = page.thumbnail(of: size, for: .mediaBox)
+        var rect = NSRect(origin: .zero, size: size)
+        guard let cg = img.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { continue }
+        let url = URL(fileURLWithPath: outDir).appendingPathComponent(String(format: "page-%03d.png", i + 1))
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { continue }
+        CGImageDestinationAddImage(dest, cg, nil)
+        if CGImageDestinationFinalize(dest) { written += 1 }
+    }
+    emit(["ok": written > 0, "pages": written])
+}
+
 let args = CommandLine.arguments
 guard args.count >= 2 else { fail("usage: obcine-helper sounds|subjects|isolate|cutout|check …") }
 switch args[1] {
@@ -197,6 +223,7 @@ case "sounds" where args.count >= 3: sounds(args[2])
 case "subjects" where args.count >= 3: subjects(args[2], every: args.count >= 4 ? Double(args[3]) ?? 0.5 : 0.5)
 case "isolate" where args.count >= 4: isolate(args[2], args[3])
 case "cutout" where args.count >= 4: cutout(args[2], args[3])
+case "pdfpages" where args.count >= 4: pdfpages(args[2], args[3], width: args.count >= 5 ? Int(args[4]) ?? 1920 : 1920)
 case "check":
     var soundOK = false
     if (try? SNClassifySoundRequest(classifierIdentifier: .version1)) != nil { soundOK = true }

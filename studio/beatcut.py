@@ -438,7 +438,7 @@ def build(project: Project, sound: dict, shot_beats: int = 0, log=print) -> dict
     """Rebuild the rough cut as a beat edit. shot_beats 0 follows the music
     (pacing from its energy and sections); 1, 2, 4 or 8 fixes every shot's
     length. The talking edit is kept in work/roughcut_talk.json."""
-    if not sound.get("track") or not sound.get("beats"):
+    if not sound.get("beats"):  # a song's beat grid, or modes.no_music_grid for a cut with no song
         raise ValueError("Pick a song first: the beat edit follows its beat.")
     fixed = shot_beats if shot_beats in SHOT_BEATS else 0
     media = project.read_json(project.media_index_path, []) or []

@@ -10,6 +10,15 @@ never moved or copied.
 
 Install or update on a Mac: `bash mac/install.sh` from a checkout of this repo.
 
+**Four kinds of video.** The first question in New project:
+
+- **Talking head**: transcribed, answers grouped by question, dead air and fillers cut.
+- **Music video**: your song plays start to finish without a break and the footage is cut to its beat. Pick 15 s to 2 min; obCINE starts the song at its strongest part (or from the top). No transcription, so it's quick.
+- **No talking**: b-roll and process footage cut to music, or with no music at a steady pace with the clips' own sound.
+- **Presentation**: pick a PDF, Keynote or PowerPoint file (Keynote opens .pptx; from Canva or Google Slides, download a PDF). Each slide becomes an image in **Record**, where you talk over them on camera and step through with ← →.
+
+**Music is optional.** Choose your own song (an audio file), Epidemic Sound, or none, and change it any time in the editor's Sound panel (**Use my own song…**, **No music**).
+
 **Finishing in Final Cut:** Export writes `deliverables/roughcut.fcpxml`. Import it in Final Cut
 (File › Import › XML): the clips come in order with their own frame size and rate, clip sound
 muted where obCINE mutes it, and the song on the lane below. Titles, transitions and colour
