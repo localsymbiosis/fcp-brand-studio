@@ -10,6 +10,14 @@ never moved or copied.
 
 Install or update on a Mac: `bash mac/install.sh` from a checkout of this repo.
 
+**Finishing in Final Cut:** Export writes `deliverables/roughcut.fcpxml`. Import it in Final Cut
+(File › Import › XML): the clips come in order with their own frame size and rate, clip sound
+muted where obCINE mutes it, and the song on the lane below. Titles, transitions and colour
+stay in obCINE's own render.
+
+**Footage moved?** The project card says how many clips can't be found. Click **Find footage**
+and pick the folder or drive they moved to; obCINE matches each clip by name and length.
+
 ## Under the hood
 
 Footage in, rough cut for approval out. Each stage is locked before the next one

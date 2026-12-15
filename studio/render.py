@@ -97,31 +97,109 @@ def _rt(seconds: float, fps: Fraction) -> str:
     return f"{t.numerator}/{t.denominator}s" if t.denominator != 1 else f"{t.numerator}s"
 
 
+def _rate(fps) -> Fraction:
+    """Exact frame rate: 23.976 is 24000/1001, 29.97 is 30000/1001 and so on."""
+    fps = float(fps or 30)
+    for k, v in {23.976: Fraction(24000, 1001), 29.97: Fraction(30000, 1001),
+                 47.952: Fraction(48000, 1001), 59.94: Fraction(60000, 1001),
+                 119.88: Fraction(120000, 1001)}.items():
+        if abs(fps - k) < 0.01:
+            return v
+    return Fraction(fps).limit_denominator(1001)
+
+
+def _frac(f: Fraction) -> str:
+    return f"{f.numerator}/{f.denominator}s" if f.denominator != 1 else f"{f.numerator}s"
+
+
+def _src(project: Project, rel: str | Path) -> str:
+    # the real file behind the project's link, so Final Cut finds the original
+    return (project.root / rel).resolve().as_uri()
+
+
 def export_fcpxml(project: Project, out: Path | None = None, name: str = "Rough Cut") -> Path:
+    """The cut as an FCPXML 1.10 project for Final Cut Pro: the clips in order,
+    each with its own exact frame size and rate, clip sound muted where obCINE
+    mutes it, and the song as a connected audio clip under the edit."""
     edl = edit_list(project)
+    if not edl:
+        raise ValueError("rough cut has no enabled pieces")
     fps = _fps(project)
-    fd = Fraction(1) / fps
+    rc = project.read_json(project.roughcut_path) or {}
+    from . import music as mu
+    try:
+        sound = mu.load_sound(project)
+    except Exception:  # noqa: BLE001 - no sound settings: export the picture cut only
+        sound = {}
+    try:
+        modes = [p["mode"] for p in mu.plan_audio(project, edl, rc, sound, voice_ok=False)] if sound else []
+    except Exception:  # noqa: BLE001
+        modes = []
     out = out or project.dir("deliverables") / "roughcut.fcpxml"
     used = {}
     for p in edl:
         used.setdefault(p["media"]["id"], p["media"])
-    m0 = next(iter(used.values()))
-    w, h = m0.get("width") or 1920, m0.get("height") or 1080
-    res = [f'<format id="r1" name="FFVideoFormat{h}p{round(float(fps))}" '
-           f'frameDuration="{fd.numerator}/{fd.denominator}s" width="{w}" height="{h}"/>']
+    m0 = next((m for m in used.values() if m.get("width")), next(iter(used.values())))
+    sw, sh = m0.get("width") or 1920, m0.get("height") or 1080
+    if m0.get("fps"):
+        fps = _rate(m0["fps"])  # the sequence takes the first clip's size and rate, like Final Cut does
+    fd = 1 / fps
+    formats = {(sw, sh, fps): "r1"}
+    res = [f'<format id="r1" frameDuration="{_frac(fd)}" width="{sw}" height="{sh}"/>']
     ids = {}
-    for i, (mid, m) in enumerate(used.items(), start=2):
-        ids[mid] = f"r{i}"
-        src = (project.root / m["path"]).as_uri()
-        res.append(f'<asset id="r{i}" name="{escape(Path(m["path"]).stem)}" start="0s" '
-                   f'duration="{_rt(m["duration"], fps)}" hasVideo="1" hasAudio="1" format="r1">'
-                   f'<media-rep kind="original-media" src="{escape(src)}"/></asset>')
-    spine = []
-    for p in edl:
-        spine.append(f'<asset-clip ref="{ids[p["media"]["id"]]}" offset="{_rt(p["rec_in"], fps)}" '
-                     f'name="{escape(p["clip"])}" start="{_rt(p["in"], fps)}" '
-                     f'duration="{_rt(p["out"] - p["in"], fps)}" format="r1" tcFormat="NDF"/>')
+    for m in used.values():
+        if m.get("has_video", True) and m.get("width"):
+            key = (m["width"], m["height"], _rate(m.get("fps")))
+            if key not in formats:
+                formats[key] = f"r{len(formats) + 1}"
+                res.append(f'<format id="{formats[key]}" frameDuration="{_frac(1 / key[2])}" '
+                           f'width="{key[0]}" height="{key[1]}"/>')
+    n = len(formats)
+    for mid, m in used.items():
+        n += 1
+        ids[mid] = f"r{n}"
+        video = bool(m.get("has_video", True) and m.get("width"))
+        fmt = f' format="{formats[(m["width"], m["height"], _rate(m.get("fps")))]}"' if video else ""
+        rate = _rate(m.get("fps")) if video else fps
+        res.append(f'<asset id="r{n}" name="{escape(Path(m["path"]).stem)}" start="0s" '
+                   f'duration="{_rt(m.get("duration") or 0, rate)}" hasVideo="{int(video)}" '
+                   f'hasAudio="{int(bool(m.get("has_audio", True)))}"{fmt} audioSources="1" audioChannels="2" '
+                   f'audioRate="{int(m.get("sample_rate") or 48000)}">'
+                   f'<media-rep kind="original-media" src="{escape(_src(project, m["path"]))}"/></asset>')
+    song = None
+    track = sound.get("track") or {}
     total = edl[-1]["rec_out"]
+    mix_music = (sound.get("mix") or {}).get("music") or {}
+    if track.get("file") and sound.get("music", True) is not False and not mix_music.get("mute"):
+        path = mu.music_dir(project) / track["file"]
+        if path.exists():
+            start, off, ln = mu.music_span(sound, total, float(track.get("duration") or 0) or None)
+            if ln > 0.05:
+                n += 1
+                song = {"id": f"r{n}", "start": start, "off": off, "len": ln}
+                res.append(f'<asset id="r{n}" name="{escape(Path(track["file"]).stem)}" start="0s" '
+                           f'duration="{_rt(float(track.get("duration") or off + ln), fps)}" hasVideo="0" '
+                           f'hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000">'
+                           f'<media-rep kind="original-media" src="{escape(path.resolve().as_uri())}"/></asset>')
+    spine = []
+    for i, p in enumerate(edl):
+        m = p["media"]
+        inner = []
+        if i < len(modes) and modes[i] == "mute" and m.get("has_audio", True):
+            inner.append('<adjust-volume amount="-96dB"/>')
+        if song and p["rec_in"] <= song["start"] < p["rec_out"]:
+            # the song hangs off the clip playing where it starts, on the lane below
+            at = p["in"] + (song["start"] - p["rec_in"])
+            inner.append(f'<asset-clip ref="{song["id"]}" lane="-1" offset="{_rt(at, fps)}" '
+                         f'name="Music" start="{_rt(song["off"], fps)}" duration="{_rt(song["len"], fps)}" '
+                         f'audioRole="music"/>')
+            song = None
+        video = bool(m.get("has_video", True) and m.get("width"))
+        fmt = f' format="{formats[(m["width"], m["height"], _rate(m.get("fps")))]}"' if video else ""
+        spine.append(f'<asset-clip ref="{ids[m["id"]]}" offset="{_rt(p["rec_in"], fps)}" '
+                     f'name="{escape(p["clip"])}" start="{_rt(p["in"], fps)}" '
+                     f'duration="{_rt(p["out"] - p["in"], fps)}"{fmt} tcFormat="NDF">'
+                     + "".join(inner) + '</asset-clip>')
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>
 <fcpxml version="1.10">
