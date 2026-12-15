@@ -543,8 +543,7 @@ class Handler(BaseHTTPRequestHandler):
                 p.set_stage("rough_cut", "approved" if data.get("approved") else "awaiting_approval")
                 return self._json({"ok": True, "stats": summarize(data)})
             if path == "/api/texts":
-                from . import motion
-                from . import beatcut
+                from . import beatcut, motion, music
                 snd = music.load_sound(p)
                 grid = beatcut.timeline_grid(snd, 3600) if snd.get("track") and snd.get("beats") else []
                 return self._json({"texts": motion.save_texts(p, data.get("texts") or [], grid)})

@@ -220,10 +220,8 @@ tell application "Keynote"
 end tell'''
     try:
         r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=300)
-    except subprocess.TimeoutExpired:  # stuck on a dialog (missing fonts…): try the next way
-        subprocess.run(["osascript", "-e", 'tell application "Keynote" to close every document saving no'],
-                       capture_output=True, timeout=30)
-        return False
+    except subprocess.TimeoutExpired:  # stuck on a dialog (missing fonts, a permission prompt…): try the next way
+        return False  # never close Keynote documents here: the user may have their own open
     return r.returncode == 0 and dst.exists()
 
 
