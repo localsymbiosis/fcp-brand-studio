@@ -41,6 +41,9 @@
   #ov-fin { position: absolute; inset: 0; pointer-events: none; }
   #ov-fin.film { background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.45)); }
   #ov-fin.vignette { background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.55)); }
+  #ov-fin.cinema { background: linear-gradient(#000 0 12.8%, transparent 12.8% 87.2%, #000 87.2%), radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.4)); }
+  #ov-fin.lens { background: radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,.45)); }
+  #ov-fin.halation { background: radial-gradient(ellipse at 50% 30%, rgba(255,120,80,.10), transparent 60%); mix-blend-mode: screen; }
   .stage.glow #v { filter: brightness(1.04) saturate(1.05) contrast(.97); }
   #ov-trans { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #000; }
   .crow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
@@ -418,7 +421,7 @@ function renderMotion() {
 function finishLook() {
   const f = SND?.sound?.finish || 'clean';
   $('#stage').classList.toggle('glow', f === 'glow');
-  $('#ov-fin').className = f === 'film' || f === 'vignette' ? f : '';
+  $('#ov-fin').className = ['film', 'vignette', 'cinema', 'lens', 'halation'].includes(f) ? f : '';
 }
 // --- camera motion & transitions (mirrors studio/edit.py plan) ---------------
 let PLAN = [];
@@ -434,13 +437,23 @@ function editPlan() {
       if ((kind === 'jump' || kind === 'clip') && Math.abs(s.in - q.out) < 0.08) kind = 'continuous';
       else if (kind === 'clip' && !c.question_id && Math.abs(s.in - q.out) > 20) kind = 'section'; }
     if (c.kind === 'beat' || c.kind === 'highlight') kind = 'beat';
-    let trans = null, tdur = 0;
+    let trans = null, tdur = 0; const fx = c.fx || {};
+    if (kind === 'beat' && fx.trans && fx.trans !== 'cut' && L.xfade && i) {
+      const pl = seq[i - 1].out - seq[i - 1].in; tdur = Math.min(L.dur, d * 0.45, Math.max(0.1, pl * 0.6));
+      if (tdur >= 0.1) trans = fx.trans; else tdur = 0; }
     if ((kind === 'section' || kind === 'camera') && L.xfade) {
       const pl = seq[i - 1].out - seq[i - 1].in; tdur = Math.min(L.dur, d * 0.45, Math.max(0.1, pl * 0.6));
       if (tdur >= 0.1) trans = L.transition; else tdur = 0; }
     if (kind === 'start' || kind === 'section' || kind === 'camera' || kind === 'beat') zoom = 1;
     else if ((kind === 'jump' || kind === 'clip') && L.punch > 1.001) zoom = zoom === 1 ? L.punch : 1;
-    PLAN.push({zoom, push: d >= 2 ? L.push : 0, trans, tdur});
+    const it = {zoom, push: d >= 2 ? L.push : 0, trans, tdur, pulses: [], cut: null, drift: 1};
+    if (kind === 'beat' && L.beat_fx !== false) {
+      const first = !i || seq[i - 1].ci !== s.ci, off = s.in - (c.start ?? s.in);
+      if (first && !trans && ['flash', 'punch', 'dip'].includes(fx.cut)) it.cut = fx.cut;
+      it.pulses = (fx.pulses || []).map(x => x - off).filter(x => x > 0.05 && x < d - 0.05);
+      it.drift = L.push > 0.001 ? (fx.drift || 0) : 0;
+      if (it.drift) it.push = Math.max(it.push, 0.05); else it.drift = 1; }
+    PLAN.push(it);
   });
 }
 const TR = $('#ov-trans');
@@ -450,7 +463,13 @@ function camera(t) {
   let z = 1, op = 0, blur = 0, dx = 0;
   if (pl && s && !bypass) {
     const d = s.out - s.in, k = Math.max(0, Math.min(1, (t - s.rec) / Math.max(0.01, d)));
-    z = pl.zoom * (1 + pl.push * k);
+    const lt = t - s.rec;
+    z = pl.zoom * (1 + pl.push * (pl.drift < 0 ? 1 - k : k));
+    // beat pulses and the cut effect (mirrors edit.zoom_expr)
+    for (const tb of pl.pulses || []) if (lt >= tb) z += 0.045 * Math.exp(-(lt - tb) / 0.14);
+    if (pl.cut === 'punch') { z += 0.16 * Math.exp(-lt / 0.11); dx = 1.0 * Math.sin(lt * 55) * Math.exp(-lt / 0.1); }
+    if (pl.cut === 'flash' && lt < 0.24) { TR.style.background = '#fff'; op = 1 - lt / 0.24; }
+    if (pl.cut === 'dip' && lt < 0.4) { TR.style.background = '#000'; op = 1 - lt / 0.4; }
     // a transition straddles the cut: the end of one piece and the start of the next
     const nx = PLAN[cur + 1], into = pl.trans ? (t - s.rec) / pl.tdur : 9, out = nx?.trans ? (s.rec + d - t) / nx.tdur : 9;
     const tr = into < 1 ? pl.trans : out < 1 ? nx.trans : null, f = tr ? Math.max(0, 1 - Math.min(into, out)) : 0;
@@ -458,7 +477,8 @@ function camera(t) {
     else if (tr === 'dip') { TR.style.background = '#000'; op = f; }
     else if (tr === 'whip' || tr === 'slide') { blur = 10 * f; dx = (into < 1 ? 1 : -1) * 6 * f; }
     else if (tr === 'zoom') { z *= 1 + 0.25 * f; blur = 3 * f; }
-    else if (tr === 'blur') blur = 12 * f;
+    else if (tr === 'blur' || tr === 'pixel' || tr === 'wind') blur = 12 * f;
+    else if (tr === 'iris' || tr === 'radial') { z *= 1 + 0.12 * f; TR.style.background = '#000'; op = f * 0.5; }
     else if (tr) { TR.style.background = '#000'; op = f * 0.45; }  // dissolve: a soft dip stands in for the blend
   }
   v.style.transform = (z > 1.0005 || dx) ? `translateX(${dx}%) scale(${z.toFixed(4)})` : '';
@@ -690,7 +710,7 @@ function renderSound() {
       catch (e) { $('#esmsg').textContent = e.message || 'That key did not work.'; } };
     return;
   }
-  const t = S.track, voiceOK = !!SND.caps?.isolate, sb = S.shot_beats || 4, HL = S.highlights || [];
+  const t = S.track, voiceOK = !!SND.caps?.isolate, sb = S.shot_beats ?? 0, HL = S.highlights || [];
   const clips = rc.clips.filter(c => c.enabled && c.kind !== 'beat');
   const da = S.default_audio || 'auto';
   const sec = Math.max(0.1, 60 / (+t?.bpm || 120));
@@ -714,10 +734,11 @@ function renderSound() {
     </details>` : ''}
 
     <div class="stp"><span class="num">2</span><b>Cut to the beat</b></div>
-    ${t ? `<p class="help">Every shot lasts the same number of beats and every cut lands on the music. Shots come from all your footage, start to finish.</p>
-    <div class="trow"><span>Each shot lasts</span><span class="seg3" id="sbeats">${[[1, '1 beat'], [2, '2 beats'], [4, '1 bar'], [8, '2 bars']].map(([n, l]) =>
-      `<button data-v="${n}" class="${sb == n ? 'on' : ''}" title="${(n * sec).toFixed(1)} s at this song's tempo">${l}</button>`).join('')}</span></div>
-    <p class="help" style="margin-top:-2px">About ${(sb * sec).toFixed(1)} s a shot at ${Math.round(+t.bpm || 120)} BPM.</p>
+    ${t ? `<p class="help">Every cut lands on the music. <b>Follow the music</b> cuts slower in quiet parts and quicker when the song lifts, with a new shot at every change. Shots come from all your footage, start to finish, skipping soft, dark and faded frames.</p>
+    <div class="trow"><span>Pacing</span><span class="seg3" id="sbeats">${[[0, 'Follow the music'], [8, 'Slow'], [4, 'Steady'], [2, 'Fast']].map(([n, l]) =>
+      `<button data-v="${n}" class="${sb == n ? 'on' : ''}" title="${n ? (n * sec).toFixed(1) + ' s a shot at this tempo' : 'Shot length follows the song'}">${l}</button>`).join('')}</span></div>
+    <label class="chk" style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="bfx" ${S.beat_fx !== false ? 'checked' : ''}> Effects on the beat: flash or punch-in where the song lifts, zoom pulses on the downbeats</label>
+    ${rc.music_map ? `<p class="help" style="margin-top:-2px">This song: ${esc(rc.music_map)}.</p>` : sb ? `<p class="help" style="margin-top:-2px">About ${(sb * sec).toFixed(1)} s a shot at ${Math.round(+t.bpm || 120)} BPM.</p>` : ''}
     <button class="primary" id="beatgo" style="width:100%;margin:4px 0">${SND.beat_edit ? '↻ Re-make the beat edit' : '♩ Make the beat edit'}</button>
     ${SND.has_talk ? `<button class="ghost" id="talkback" style="width:100%">Back to the talking edit</button>` : ''}
     ${!SND.beat_edit ? `<p class="help" style="margin-top:8px">Or keep your clips as they are and <a href="#" id="snap">move each cut to the nearest beat</a>.</p>` : ''}`
@@ -769,6 +790,7 @@ function renderSound() {
       r.oninput = () => r.nextElementSibling.textContent = (+r.value).toFixed(1) + ' s';
       r.onchange = () => { const p = {[k === 'fi' ? 'music_fade_in' : 'music_fade_out']: +r.value}; Object.assign(SND.sound, p); saveSound(p); draw(); }; });
     $$('#sbeats button').forEach(b => b.onclick = async () => { await saveSound({shot_beats: +b.dataset.v}); renderSound(); });
+    const bfx = $('#bfx'); if (bfx) bfx.onchange = async () => { await saveSound({beat_fx: bfx.checked}); await reloadSound(); editPlan(); renderSound(); };
     $('#beatgo').onclick = makeBeatEdit;
     if ($('#talkback')) $('#talkback').onclick = async () => { const r = await api(BASE + '/api/sound/talk', {});
       undo.push(JSON.stringify(rc.clips)); rc = r.roughcut; rebuild(); draw(); refreshOverlays(); loadFraming(); await reloadSound(); mixChanged(); toast('Back to the talking edit'); };
@@ -835,7 +857,7 @@ function hearLine(l, btn) {
 async function makeBeatEdit() {
   const b = $('#beatgo'); b.disabled = true; b.textContent = 'Finding shots and cutting to the beat…';
   try {
-    const j = await waitJob((await api(BASE + '/api/sound/beatcut', {shot_beats: SND.sound.shot_beats || 4})).job);
+    const j = await waitJob((await api(BASE + '/api/sound/beatcut', {shot_beats: SND.sound.shot_beats ?? 0})).job);
     if (j.status === 'error') throw new Error(j.error);
     undo.push(JSON.stringify(rc.clips)); rc = j.roughcut; rebuild(); draw(); refreshOverlays(); loadFraming();
     await reloadSound(); mixState = 'stale'; setMix(true); seekRec(0);
@@ -962,6 +984,9 @@ function moHTML(x, u, W, H) {
       css = `text-shadow:${dx}px ${dy}px 0 rgba(255,0,0,.7),${-dx}px ${-dy}px 0 rgba(0,255,255,.7);`; op *= [1, .8, .45][Math.floor(R() * 3)]; } break;
     case 'pop': inner = text.split(/\s+/).map((wd, i) => { const v = u - i * .11;
       return `<span style="display:inline-block;opacity:${v >= 0 ? 1 : 0};transform:scale(${1 + .45 * (1 - ease(v / .22))})">${esc(wd)}</span>`; }).join(' '); break;
+    case 'beat': { const ws = text.split(/\s+/), bt = [...(x.beats || [])]; while (bt.length < ws.length) bt.push((bt.length ? bt[bt.length - 1] : -.25) + .25);
+      inner = ws.map((wd, i) => { const v = u - bt[i], on = v >= 0 && (i + 1 >= ws.length ? v < .4 : u < bt[i + 1]);
+        return `<span style="display:inline-block;opacity:${v >= 0 ? 1 : 0};color:${on ? c.accent : 'inherit'};transform:scale(${v < 0 ? 1.5 : 1 + .5 * (1 - ease(v / .14))})">${esc(wd)}</span>`; }).join(' '); break; }
     case 'tracking': { const e = ease(u / 1.1); css = `letter-spacing:${sz * (.5 - .42 * e)}px;filter:blur(${8 * (1 - e) / 3}px);`; op *= Math.min(1, u / .5); break; }
     case 'hud': { const g = sz * .35, x0 = left - g, y0 = L.y - g * .6, x1 = left + w + g, y1 = L.y + L.bh + g * .4, arm = sz * .55, th = Math.max(2, sz * .07);
       const f = ease(u / .38), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, mv = (a, ce) => ce + (a - ce) * (.4 + .6 * f);
@@ -999,7 +1024,8 @@ function motionOverlay(t) {
   if (html !== lastMo) { M.innerHTML = html; lastMo = html; }
 }
 function saveTextsSoon(ms = 500) { clearTimeout(txSaveT); $('#save').textContent = 'Unsaved';
-  txSaveT = setTimeout(async () => { try { await api(BASE + '/api/texts', {texts: TX}); $('#save').textContent = 'Saved'; } catch { $('#save').textContent = 'Save failed'; } }, ms); }
+  txSaveT = setTimeout(async () => { try { const r = await api(BASE + '/api/texts', {texts: TX});
+      (r.texts || []).forEach(n => { const o = TX.find(x => x.id === n.id); if (o && n.preset === 'beat') Object.assign(o, {at: n.at, dur: n.dur, beats: n.beats}); }); $('#save').textContent = 'Saved'; } catch { $('#save').textContent = 'Save failed'; } }, ms); }
 function textsChanged(rerender) { lastMo = null; dirty = true; draw(); saveTextsSoon(); if (rerender) renderTitles(); }
 let lastPreset = 'slide';
 function addTitle() {

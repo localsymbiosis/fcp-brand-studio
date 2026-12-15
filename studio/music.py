@@ -400,7 +400,8 @@ DEFAULT_SOUND = {
     "motion": "auto",       # camera motion: auto | off | subtle | dynamic (punch-ins on jump cuts, slow push-ins)
     "edit_style": "auto",   # auto (from the brief) | calm | balanced | dynamic
     "highlights": [],       # lines unmuted from the transcript: [{id, media, s, e, text}] (source time)
-    "shot_beats": 4,        # beat edit: how many beats each shot lasts (1, 2, 4 or 8)
+    "shot_beats": 0,        # beat edit: 0 follows the music (energy and sections); or 1, 2, 4, 8 beats a shot
+    "beat_fx": True,        # beat edit: flash/punch at song lifts, fade up at drops, zoom pulses on downbeats
     "smooth_audio": True,   # J and L cuts at clip changes (crossfades at every cut are always on)
     "finish": "clean",      # finishing look: clean | film | vignette | glow (edit.FINISHES)
     "whoosh": False,        # a soft whoosh at each new question
@@ -474,7 +475,10 @@ def sound_path(project: Project) -> Path:
 
 def load_sound(project: Project) -> dict:
     s = dict(DEFAULT_SOUND)
-    s.update(project.read_json(sound_path(project), {}) or {})
+    saved = project.read_json(sound_path(project), {}) or {}
+    if saved and "beat_fx" not in saved and saved.get("shot_beats") == 4:
+        saved["shot_beats"] = 0  # saved before smart pacing: 4 was only the old default
+    s.update(saved)
     return s
 
 

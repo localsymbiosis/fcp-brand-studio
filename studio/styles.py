@@ -37,6 +37,22 @@ GRADES = {
                "css": "contrast(1.15) saturate(1.3)"},
     "bw": {"label": "Black & white", "ff": "hue=s=0,eq=contrast=1.1",
            "css": "grayscale(1) contrast(1.1)"},
+    "cinematic": {"label": "Cinematic",
+                  "ff": "colorbalance=rs=-0.05:bs=0.07:rh=0.07:gh=0.02:bh=-0.06,eq=contrast=1.06:saturation=1.05,"
+                        "curves=all='0/0.03 0.25/0.21 0.75/0.80 1/0.97'",
+                  "css": "contrast(1.08) saturate(1.05) sepia(0.08) hue-rotate(-4deg)"},
+    "golden": {"label": "Golden hour",
+               "ff": "colorbalance=rs=0.04:rm=0.07:gm=0.02:bm=-0.07:rh=0.05:bh=-0.04,eq=saturation=1.1:contrast=1.04",
+               "css": "sepia(0.22) saturate(1.15) contrast(1.04) brightness(1.03)"},
+    "nordic": {"label": "Nordic cool",
+               "ff": "colorbalance=bs=0.05:bm=0.04:rm=-0.03,eq=saturation=0.8:contrast=1.05:brightness=0.02",
+               "css": "saturate(0.8) contrast(1.05) brightness(1.02) hue-rotate(8deg)"},
+    "matte": {"label": "Matte film", "ff": "curves=all='0/0.10 0.5/0.52 1/0.92',eq=saturation=0.9",
+              "css": "contrast(0.86) brightness(1.04) saturate(0.9)"},
+    "bleach": {"label": "Bleach bypass", "ff": "eq=saturation=0.55:contrast=1.25,curves=all='0/0 0.5/0.47 1/1'",
+               "css": "saturate(0.55) contrast(1.25)"},
+    "vivid": {"label": "Vivid chrome", "ff": "eq=saturation=1.35:contrast=1.08,colorbalance=rh=0.03:bs=0.03",
+              "css": "saturate(1.35) contrast(1.08)"},
 }
 
 DEFAULT_KIT = {

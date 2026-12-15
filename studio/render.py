@@ -284,7 +284,8 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
             # source can give (that's what made footage look soft)
             src_short = min(m.get("width") or W, m.get("height") or H) or min(W, H)
             zmax = max(1.05, src_short / min(W, H))
-            pre, post = ed.zoom_filters(min(pl["zoom"], zmax), pl["push"], span, W, H)
+            pre, post = ed.zoom_filters(min(pl["zoom"], zmax), pl["push"], span, W, H, pl.get("pulses") or (),
+                                         pl.get("cut"), pl.get("drift") or 1)
             vf = geo + pre + fit + post + [f"fps={fps}"]
             if grade:
                 vf.append(grade)
