@@ -283,13 +283,13 @@ def _video_encoder(fmt: str, height: int, quality: str) -> list[str]:
 
 
 def render_final(project: Project, style: dict, opts: dict | None = None, progress=None,
-                 log=print) -> Path:
+                 log=print, rc: dict | None = None) -> Path:
     """Full-quality render from the original footage with the brand kit applied:
     colour grade, captions, question titles, logo and end card."""
     from . import styles as st
     opts = {"format": "mp4", "resolution": "1080", "quality": "high", "captions": True,
             "audio": True, **(opts or {})}
-    rc = project.read_json(project.roughcut_path)
+    rc = rc or project.read_json(project.roughcut_path)
     edl = edit_list(project, rc)
     if not edl:
         raise ValueError("The cut is empty.")
@@ -308,7 +308,7 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
         H, W = short, int(round(short * target / 2) * 2)
     else:
         W, H = short, int(round(short / target / 2) * 2)
-    frames = an.framing(project, edl, aspect_name) if aspect_name in an.ASPECTS else []
+    frames = an.framing(project, edl, aspect_name, rc=rc) if aspect_name in an.ASPECTS else []
     from . import music as mu
     sound = mu.load_sound(project)
     # the dialogue is always rebuilt as one crossfaded track (plus any music,
@@ -329,7 +329,11 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
     end_s = float((kit or {}).get("end_card", {}).get("seconds", 3)) if (kit and style.get("end_card")) else 0
     title = re.sub(r"[^\w\- ]+", "", project.brief.get("title") or project.root.name).strip() or "Edit"
     ext = "mov" if opts["format"] in ("mov", "prores") else "mp4"
-    out = project.dir("deliverables") / f"{title} - {time.strftime('%Y-%m-%d %H%M')}.{ext}"
+    if opts.get("name"):
+        title = re.sub(r"[^\w\-(). ]+", "", str(opts["name"])).strip() or title
+        out = project.dir("deliverables") / f"{title}.{ext}"
+    else:
+        out = project.dir("deliverables") / f"{title} - {time.strftime('%Y-%m-%d %H%M')}.{ext}"
     out.parent.mkdir(parents=True, exist_ok=True)
     weight_parts = 0.6
     with tempfile.TemporaryDirectory() as td:
@@ -346,7 +350,13 @@ def render_final(project: Project, style: dict, opts: dict | None = None, progre
             src_aspect = (m.get("width") or 16) / (m.get("height") or 9)
             geo: list[str] = []
             fit = [f"scale={W}:{H}:force_original_aspect_ratio=decrease", f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"]
-            if frames and frames[i]["crop_w"] < 0.999:
+            if frames and frames[i].get("wide"):
+                # the whole frame, over a soft blurred copy of itself
+                geo = []
+                fit = [f"split[wa][wb];[wa]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+                       f"boxblur=30:2,eq=brightness=-0.15[wbg];[wb]scale={W}:{H}:force_original_aspect_ratio=decrease[wfg];"
+                       f"[wbg][wfg]overlay=(W-w)/2:(H-h)/2"]
+            elif frames and frames[i]["crop_w"] < 0.999:
                 # reframe: a moving crop that keeps the subject in shot
                 cx = an.crop_expr(frames[i]["keys"], p["in"])
                 geo = [f"crop=w='2*trunc(ih*{target:.5f}/2)':h=ih:x='max(0,min(iw-ow,({cx})*iw-ow/2))':y=0"]

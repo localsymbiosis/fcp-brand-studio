@@ -324,6 +324,18 @@ def beat_times(path: Path, bpm: float | None = None, sr: int = 22050) -> dict:
         lo, hi = int(fps * 60 / 180), int(fps * 60 / 60)
         lag = lo + int(np.argmax(ac[lo:hi] * np.exp(-0.5 * ((np.log2(60 * fps / lags[lo:hi]) - np.log2(110)) / 0.9) ** 2)))
         bpm = 60 * fps / lag
+        # the lag is a whole number of frames (about ±2 % at 120 BPM): refine the
+        # tempo over the whole song so the grid doesn't drift off the music
+        sm = np.convolve(flux, np.hanning(5) / np.hanning(5).sum(), "same")
+        frames_x = np.arange(n)
+        best_b, best_s = bpm, -1e9
+        for b in np.arange(bpm * 0.96, bpm * 1.04, 0.05):
+            per = 60 / b * fps
+            for ph in np.linspace(0, per, 24, endpoint=False):
+                sc = np.interp(np.arange(ph, n - 1, per), frames_x, sm).mean()
+                if sc > best_s:
+                    best_s, best_b = sc, b
+        bpm = best_b
     period = 60 / bpm * fps
     best, phase = -1e9, 0.0
     for ph in np.linspace(0, period, 48, endpoint=False):
@@ -501,6 +513,8 @@ def music_dir(project: Project) -> Path:
 def clip_mode(sound: dict, clip: dict, music_ratio: float | None, voice_ok: bool) -> str:
     """How a clip's own audio is used under the new music."""
     mode = (sound.get("clip_audio") or {}).get(clip["id"])
+    if mode not in ("original", "voice", "mute") and clip.get("kind") == "jam":
+        return "original"  # a jam's own sound is the music
     if mode not in ("original", "voice", "mute"):
         mode = sound.get("default_audio")
     if mode in ("original", "voice", "mute"):
@@ -737,6 +751,9 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
         vo, mu_, fx_, ma = mx["voice"], mx["music"], mx["sfx"], mx["master"]
         inputs = ["-i", str(dlg)]
         vchain = ",".join([*eq_chain(vo["eq"]), f"volume={-120 if vo['mute'] else vo['db']}dB"])
+        if rc.get("jam") and total > 3:  # a part of a jam: in clean, out with a short fade
+            from .jam import FADE_IN, FADE_OUT
+            vchain += f",afade=t=in:d={FADE_IN},afade=t=out:st={max(0.0, total - FADE_OUT):.3f}:d={FADE_OUT}"
         fc = [f"[0:a]{vchain},apad=whole_dur={length:.3f}[d]"]
         mixes = ["[d]"]
         track = sound.get("track")

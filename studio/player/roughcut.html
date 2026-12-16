@@ -8,6 +8,16 @@
 <link rel="stylesheet" href="/player/obcine.css">
 <script src="/player/common.js"></script>
 <style>
+  .hidden { display: none !important; }
+  .jpart { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; cursor: pointer; font-size: 12.5px; }
+  .jpart.on { border-color: rgba(179,172,217,.6); background: rgba(179,172,217,.1); }
+  .jpart .n { flex: 1; min-width: 0; } .jpart small { color: var(--dim); }
+  .jpick { position: relative; border-radius: 8px; overflow: hidden; margin: 6px 0 10px; background: #000; }
+  .jpick img { display: block; width: 100%; opacity: .8; }
+  .jpick button { position: absolute; padding: 0; border: 2px dashed rgba(255,255,255,.45); background: transparent; border-radius: 6px; }
+  .jpick button.on { border: 2px solid var(--lav-hi); background: rgba(179,172,217,.18); }
+  .jpick button span { position: absolute; left: 4px; top: 4px; font-size: 11px; background: rgba(0,0,0,.6); padding: 1px 5px; border-radius: 4px; }
+
   body { height: 100vh; display: grid; grid-template-rows: 60px minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
   footer, main { min-width: 0; }
   main { display: grid; grid-template-columns: 76px minmax(0, 1fr) minmax(320px, 400px); min-height: 0; }
@@ -149,6 +159,7 @@
   <feColorMatrix id="ccs" type="saturate" values="1"/></filter></svg>
 <main>
   <nav class="rail">
+    <button data-panel="jam" style="display:none"><svg viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0116 0v3"/><rect x="3" y="14" width="4" height="6" rx="1"/><rect x="17" y="14" width="4" height="6" rx="1"/></svg>Jam</button>
     <button data-panel="transcript" class="on"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h10"/></svg>Transcript</button>
     <button data-panel="brand"><svg viewBox="0 0 24 24"><path d="M12 3l8 5v8l-8 5-8-5V8z"/><path d="M10 9l5 3-5 3z"/></svg>Brand</button>
     <button data-panel="color"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor" stroke="none" opacity=".35"/><circle cx="12" cy="12" r="2.5"/></svg>Color</button>
@@ -226,7 +237,12 @@ async function load() {
   const fm = (SND?.formats || []).filter(f => ARS[f] && f !== '16:9');
   if (fm.length) ASPECT = fm[0];
   renderAspect(); await loadFraming();
-  rebuild(); showPanel('transcript'); draw(); refreshOverlays();
+  const talk = !SND || ['talking', 'presentation'].includes(SND.mode || 'talking');
+  // no one talking: no transcript to show, so open on the music
+  const tt = document.querySelector('[data-panel="transcript"]'); if (tt) tt.style.display = talk ? '' : 'none';
+  const isJam = SND?.mode === 'jam'; document.querySelector('[data-panel="jam"]').style.display = isJam ? '' : 'none';
+  if (isJam) await loadJam();
+  rebuild(); showPanel(isJam ? 'jam' : talk ? 'transcript' : 'sound'); draw(); refreshOverlays();
   if (seq.length) await loadPiece(0, seq[0].in);
 }
 async function loadStyle() {
@@ -283,7 +299,8 @@ function layoutVideo() {
   const t = targetAR(); $('#stage').style.setProperty('--ar', t); dirty = true;
   $('#viewer').classList.toggle('tall', t < 1);
   v.style.top = '0'; v.style.left = '0'; v.style.width = '100%'; v.style.height = '100%';
-  if (t < srcAR - 0.01) { v.style.width = (srcAR / t * 100) + '%'; frameVideo(); }
+  if (t < srcAR - 0.01 && FR.some(f => f.wide)) { const h = t / srcAR * 100; v.style.height = h + '%'; v.style.top = ((100 - h) / 2) + '%'; }
+  else if (t < srcAR - 0.01) { v.style.width = (srcAR / t * 100) + '%'; frameVideo(); }
   else if (t > srcAR + 0.01) { const h = t / srcAR * 100; v.style.height = h + '%'; v.style.top = (-(h - 100) * 0.4) + '%'; }
 }
 function cropCentre(mid, t) {
@@ -293,8 +310,90 @@ function cropCentre(mid, t) {
   for (let i = 1; i < k.length; i++) if (t <= k[i][0]) { const [ta, ca] = k[i - 1], [tb, cb] = k[i]; return ca + (cb - ca) * (t - ta) / Math.max(1e-3, tb - ta); }
   return k[k.length - 1][1];
 }
+
+// --- jam: parts of one recording, who's in frame ------------------------------------
+let JAM = null;
+const CAMS = [['auto', 'Auto'], ['follow', 'Follow'], ['cut', 'Cut between'], ['pan', 'Pan between'], ['wide', 'Whole frame']];
+const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+async function loadJam() { try { JAM = await api(BASE + '/api/jam'); } catch { JAM = null; } }
+async function jamApply(r) {
+  if (r.jam) JAM = r.jam;
+  if (r.roughcut) { rc = r.roughcut; rebuild(); await loadFraming(); layoutVideo(); draw(); refreshOverlays(); mixChanged(); seekRec(0); }
+  renderJam();
+}
+function renderJam() {
+  $('#ph').innerHTML = `<h2>Jam</h2><p class="help">Each part plays your recording straight through, sound and all. Tick the parts to export, then choose who stays in frame.</p>`;
+  const box = $('#pb');
+  if (!JAM) { box.innerHTML = '<p class="faint">Loading…</p>'; loadJam().then(renderJam); return; }
+  const open = JAM.parts.find(x => x.id === JAM.open), ticked = JAM.parts.filter(x => x.selected).length;
+  const fmtName = (SND?.formats || ['9:16'])[0];
+  box.innerHTML = `
+    <div class="stp"><span class="num">1</span><b>Parts</b></div>
+    <div class="trow"><span>Length</span><span class="seg3" id="jlen">${JAM.lengths.map(n => `<button data-v="${n}" class="${+JAM.length === n ? 'on' : ''}">${n < 60 ? n + 's' : n / 60 + 'm'}</button>`).join('')}</span></div>
+    <button class="ghost" id="jfind" style="width:100%;margin:4px 0 8px">↻ Find the best parts again</button>
+    <div id="jparts">${JAM.parts.map((x, i) => `<div class="jpart ${x.id === JAM.open ? 'on' : ''}" data-id="${esc(x.id)}">
+        <input type="checkbox" ${x.selected ? 'checked' : ''} title="Export this part">
+        <span class="n"><b>Part ${i + 1}</b>${x.rank === 1 ? ' <span class="chip lav">best</span>' : ''}${x.exported ? ' <span class="chip ok">exported</span>' : ''}<br>
+          <small>${esc(x.file || '')} · ${mmss(x.s)}–${mmss(x.e)} · ${Math.round(x.e - x.s)} s</small></span>
+        <button class="ghost sm" data-rm title="Remove this part">✕</button></div>`).join('') || '<p class="faint">No parts yet.</p>'}</div>
+    <div style="display:flex;gap:6px;margin-top:8px;align-items:center"><span class="help" style="flex:1">Add your own part starting at</span>
+      <input id="jat" type="text" value="${open ? mmss(open.s + recNow()) : '0:00'}" style="width:64px"><button id="jadd">＋ Add</button></div>
+
+    ${open ? `<div class="stp"><span class="num">2</span><b>Who's in frame</b> <span class="faint" style="font-weight:400">· part ${JAM.parts.indexOf(open) + 1}</span></div>
+    ${jamPicker(open)}
+    <div class="trow"><span>Camera</span></div>
+    <div class="seg3" id="jcam" style="flex-wrap:wrap;margin-bottom:6px">${CAMS.map(([k, l]) => `<button data-v="${k}" class="${(open.frame?.camera || 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <p class="help">${({auto: 'Follows whoever you picked. If they don’t all fit in the frame, it cuts between them on the bar.',
+      follow: 'Keeps the picked players in the middle and eases after them when they move.',
+      cut: 'Cuts from one picked player to the next on the bar.', pan: 'Glides from one picked player to the next on the bar.',
+      wide: 'Shows the whole picture over a soft blurred copy of itself, so nobody is cropped out.'})[open.frame?.camera || 'auto']}</p>
+    ${['cut', 'pan', 'auto'].includes(open.frame?.camera || 'auto') ? `<div class="trow"><span>Change every</span><span class="seg3" id="jevery">${[1, 2, 4, 8].map(n =>
+      `<button data-v="${n}" class="${(open.frame?.every || 4) == n ? 'on' : ''}">${n} bar${n > 1 ? 's' : ''}</button>`).join('')}</span></div>` : ''}` : ''}
+
+    <div class="stp"><span class="num">3</span><b>Export</b></div>
+    <button class="primary" id="jexp" style="width:100%" ${ticked ? '' : 'disabled'}>Export ${ticked} part${ticked === 1 ? '' : 's'} (${esc(fmtName)})</button>
+    <div id="jout" class="help" style="margin-top:8px"></div>`;
+  $$('#jlen button').forEach(b => b.onclick = () => { JAM.length = +b.dataset.v; renderJam(); });
+  $('#jfind').onclick = async () => { const b = $('#jfind'); b.disabled = true; b.textContent = 'Listening for the best parts…';
+    const j = await waitJob((await api(BASE + '/api/jam/find', {length: JAM.length})).job);
+    if (j.status === 'error') { toast(j.error); b.disabled = false; return; } await jamApply(j); toast(`${JAM.parts.length} parts`); };
+  $$('#jparts .jpart').forEach(r => { const id = r.dataset.id;
+    r.querySelector('input').onclick = async e => { e.stopPropagation(); const r2 = await api(BASE + '/api/jam/part', {id, selected: e.target.checked}); JAM = r2.jam; renderJam(); };
+    r.querySelector('[data-rm]').onclick = async e => { e.stopPropagation(); const r2 = await api(BASE + '/api/jam/remove', {id});
+      if (id === JAM.open) jamApply(r2); else { JAM = r2.jam; renderJam(); } };
+    r.onclick = async () => { if (id !== JAM.open) jamApply(await api(BASE + '/api/jam/open', {id})); }; });
+  $('#jat').onkeydown = e => e.stopPropagation();
+  $('#jadd').onclick = async () => { const [m, s] = $('#jat').value.split(':').map(Number); const at = (m || 0) * 60 + (s || 0);
+    const media = open?.media || JAM.parts[0]?.media || rc.clips[0]?.media; if (!media) return;
+    try { jamApply(await api(BASE + '/api/jam/add', {media, at, length: JAM.length})); toast('Part added'); } catch (e) { toast(e.message); } };
+  if (open) {
+    const setFrame = async f => jamApply(await api(BASE + '/api/jam/part', {id: open.id, frame: f}));
+    $$('#jcam button').forEach(b => b.onclick = () => setFrame({camera: b.dataset.v}));
+    $$('#jevery button').forEach(b => b.onclick = () => setFrame({every: +b.dataset.v}));
+    $$('#jpick [data-sub]').forEach(b => b.onclick = () => { const cur = new Set(open.frame?.subjects || []);
+      cur.has(b.dataset.sub) ? cur.delete(b.dataset.sub) : cur.add(b.dataset.sub); setFrame({subjects: [...cur]}); });
+  }
+  $('#jexp').onclick = async () => { const b = $('#jexp'); b.disabled = true; const t0 = b.textContent;
+    const {job} = await api(BASE + '/api/jam/export', {});
+    for (;;) { const j = await api(BASE + '/api/job/' + job);
+      if (j.status === 'running') { b.textContent = `Exporting… ${Math.round((j.progress || 0) * 100)}%`; await sleep(1000); continue; }
+      b.disabled = false; b.textContent = t0;
+      if (j.status === 'error') { toast(j.error); break; }
+      $('#jout').innerHTML = 'Saved in the project’s deliverables folder:<br>' + j.files.map(f => `<a href="#" data-reveal="${esc(f.file)}">${esc(f.file)}</a>`).join('<br>');
+      $$('#jout [data-reveal]').forEach(a => a.onclick = e => { e.preventDefault(); api(BASE + '/api/reveal', {file: a.dataset.reveal}); });
+      await loadJam(); break; } };
+}
+function jamPicker(part) {
+  const P = JAM.players?.[part.media] || {}, pl = P.players || [];
+  if (!pl.length) return `<p class="help">No people found in this recording${SND?.caps?.subjects ? '' : ' (finding people needs obCINE’s Mac helper)'}, so the crop stays centred. Pick <b>Whole frame</b> to keep everything in shot.</p>`;
+  const on = new Set(part.frame?.subjects || []), all = !on.size;
+  const t = pl[0].t ?? part.s;
+  return `<p class="help">Tap the players to keep in frame${all ? ' (none picked: everyone)' : ''}.</p>
+    <div id="jpick" class="jpick"><img src="${BASE}/api/thumb/${encodeURIComponent(part.media)}?t=${Math.round(t)}" alt="">
+    ${pl.map(s => `<button data-sub="${esc(s.id)}" class="${on.has(s.id) || all ? 'on' : ''}" style="left:${(s.x - s.w / 2) * 100}%;top:${s.y * 100}%;width:${s.w * 100}%;height:${Math.min(1 - s.y, s.h) * 100}%"><span>${esc(s.name)}</span></button>`).join('')}</div>`;
+}
 function frameVideo() {
-  const t = targetAR(); if (!(t < srcAR - 0.01)) return;
+  const t = targetAR(); if (!(t < srcAR - 0.01) || FR.some(f => f.wide)) return;
   const k = srcAR / t, s = seq[cur]; const cx = s ? cropCentre(s.media, v.currentTime) : 0.5;
   v.style.left = (Math.max(-(k - 1), Math.min(0, 0.5 - cx * k)) * 100) + '%';
 }
@@ -518,6 +617,7 @@ function showPanel(name) {
     renderClips();
   } else if (name === 'brand') renderBrand();
   else if (name === 'sound') renderSound();
+  else if (name === 'jam') renderJam();
   else if (name === 'titles') renderTitles();
   else if (name === 'motion') renderMotion();
   else if (name === 'color') renderColor();
@@ -694,21 +794,13 @@ function trackRow(t, on) {
     ${on ? '<span class="chip lav">in use</span>' : `<button data-use="${esc(t.id)}">Use</button>`}</div>`;
 }
 function renderSound() {
-  $('#ph').innerHTML = `<h2>Music &amp; sound</h2><p class="help">Three steps: pick a song, cut the video to its beat, then choose which lines people can hear over it.</p>`;
+  $('#ph').innerHTML = `<h2>Music &amp; sound</h2><p class="help">Pick a song (yours, Epidemic Sound's, or none), cut the video to it, then choose what people hear.</p>`;
   const S = SND?.sound || {}, box = $('#pb');
   if (!SND) { box.innerHTML = '<p class="faint">Sound settings are unavailable.</p>'; return; }
-  if (!SND.epidemic) {
-    box.innerHTML = `<div class="card" style="padding:14px">
-      <b>Connect Epidemic Sound</b>
-      <p class="help" style="margin:6px 0 10px">One time only. Make a key on your Epidemic Sound account page and paste it here. It stays in your Mac's Keychain and is only ever sent to Epidemic Sound.</p>
-      <a class="btn ghost" href="${esc(SND.key_link)}" target="_blank">1. Get your key ↗</a>
-      <input id="eskey" type="password" placeholder="2. Paste the key here" style="margin:10px 0 8px">
-      <button class="primary" id="esgo">Connect</button> <span id="esmsg" class="help"></span></div>`;
-    $('#esgo').onclick = async () => {
-      $('#esmsg').textContent = 'Checking…';
-      try { await api('/api/music/key', {key: $('#eskey').value}); toast('Epidemic Sound connected'); await reloadSound(); searchMusic(); }
-      catch (e) { $('#esmsg').textContent = e.message || 'That key did not work.'; } };
-    return;
+  if (SND.mode === 'jam') {
+    box.innerHTML = `<p class="help">A jam plays its own recorded sound, start to finish, so there is no song to pick. Change the parts in the <a href="#" id="tojam">Jam panel</a>. You can still balance and EQ the sound here.</p>
+      <details class="adv" open><summary>Mixer</summary>${mixerHTML()}</details>`;
+    $('#tojam').onclick = e => { e.preventDefault(); showPanel('jam'); }; bindMixer(); return;
   }
   const t = S.track, voiceOK = !!SND.caps?.isolate, sb = S.shot_beats ?? 0, HL = S.highlights || [];
   const clips = rc.clips.filter(c => c.enabled && c.kind !== 'beat');
@@ -716,11 +808,19 @@ function renderSound() {
   const sec = Math.max(0.1, 60 / (+t?.bpm || 120));
   box.innerHTML = `
     <div class="stp"><span class="num">1</span><b>Song</b></div>
-    ${t ? trackRow(t, true) : '<p class="faint" style="margin:4px 0 8px">No song yet. Search below and press Use.</p>'}
-    <div style="display:flex;gap:6px;margin:8px 0 4px"><input id="mq" type="text" value="${esc(S.query || SND.query || '')}" placeholder="Describe the music (e.g. warm acoustic, upbeat)"><button id="mgo">Search</button></div>
-    <div id="mres">${(S.suggestions || []).filter(x => !t || x.id !== t.id).map(x => trackRow(x, false)).join('')}</div>
+    ${t ? trackRow(t, true) : `<p class="faint" style="margin:4px 0 8px">No music${TALKS() ? '. Your clips play with their own sound.' : ': the cut keeps the clips’ own sound.'}</p>`}
+    <div style="display:flex;gap:6px;margin:6px 0"><button id="ownsong" title="An audio file on your Mac: WAV, AIFF, MP3, M4A">♪ ${t?.own ? 'Use a different song of mine…' : 'Use my own song…'}</button>
+      ${t ? '<button class="ghost" id="nomusic" title="Take the music out. The song stays saved, so you can pick it again.">No music</button>' : ''}
+      <input type="file" id="songfile" accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.flac" class="hidden"></div>
+    ${SND.epidemic ? `<div style="display:flex;gap:6px;margin:8px 0 4px"><input id="mq" type="text" value="${esc(S.query || SND.query || '')}" placeholder="Search Epidemic Sound (e.g. warm acoustic, upbeat)"><button id="mgo">Search</button></div>
+    <div id="mres">${(S.suggestions || []).filter(x => !t || x.id !== t.id).map(x => trackRow(x, false)).join('')}</div>`
+    : `<details class="adv"><summary>Find music on Epidemic Sound</summary>
+      <p class="help" style="margin:6px 0 10px">One time only. Make a key on your Epidemic Sound account page and paste it here. It stays in your Mac's Keychain.</p>
+      <a class="btn ghost" href="${esc(SND.key_link)}" target="_blank">1. Get your key ↗</a>
+      <input id="eskey" type="password" placeholder="2. Paste the key here" style="margin:10px 0 8px">
+      <button class="primary" id="esgo">Connect</button> <span id="esmsg" class="help"></span></details>`}
     ${t ? `<div class="sl">Music volume<input type="range" min="-30" max="0" step="1" value="${S.music_db ?? -14}" id="mdb"><b>${S.music_db ?? -14} dB</b></div>
-    <div class="sl" title="How much quieter the music gets while someone you unmuted is speaking">Dip under voices<input type="range" min="-24" max="0" step="1" value="${S.duck_db}" id="ddb"><b>${S.duck_db} dB</b></div>
+    <div class="sl ${!TALKS() && !HL.length ? 'hidden' : ''}" title="How much quieter the music gets while someone you unmuted is speaking">Dip under voices<input type="range" min="-24" max="0" step="1" value="${S.duck_db}" id="ddb"><b>${S.duck_db} dB</b></div>
     <div class="trow"><span>Play the music in this preview</span><span class="toggle ${mixOn ? 'on' : ''}" id="mixon"></span></div>
     <span class="help" id="mixmsg">${mixState === 'ready' ? '' : esc(mixState)}</span>
     <details class="adv"><summary>Song position and fades</summary>
@@ -742,6 +842,10 @@ function renderSound() {
     <button class="primary" id="beatgo" style="width:100%;margin:4px 0">${SND.beat_edit ? '↻ Re-make the beat edit' : '♩ Make the beat edit'}</button>
     ${SND.has_talk ? `<button class="ghost" id="talkback" style="width:100%">Back to the talking edit</button>` : ''}
     ${!SND.beat_edit ? `<p class="help" style="margin-top:8px">Or keep your clips as they are and <a href="#" id="snap">move each cut to the nearest beat</a>.</p>` : ''}`
+    : !TALKS() ? `<p class="help">No song, so shots change at a steady pace and keep their own sound.</p>
+      <div class="trow"><span>Pacing</span><span class="seg3" id="sbeats">${[[8, 'Slow'], [4, 'Steady'], [2, 'Fast']].map(([n, l]) =>
+        `<button data-v="${n}" class="${(sb || 4) == n ? 'on' : ''}" title="${(n * 0.6).toFixed(1)} s a shot">${l}</button>`).join('')}</span></div>
+      <button class="primary" id="beatgo" style="width:100%;margin:4px 0">↻ Re-make the cut</button>`
     : '<p class="faint">Pick a song first.</p>'}
 
     <div class="stp"><span class="num">3</span><b>What people hear</b></div>
@@ -749,10 +853,10 @@ function renderSound() {
       `<button data-v="${k}" class="${da === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <p class="help">${da === 'mute' ? 'Your footage is silent except the lines you unmute below. The music dips under them.' :
       da === 'auto' ? 'People talking stay audible, shots without speech are muted.' : 'Every clip keeps its own sound under the music.'}</p>
-    <label class="f" style="margin-top:10px">Lines to unmute <span class="faint">(${HL.length})</span></label>
+    ${TALKS() || HL.length ? `<label class="f" style="margin-top:10px">Lines to unmute <span class="faint">(${HL.length})</span></label>
     <p class="help">Tick the lines that should be heard. They're placed through the beat edit, each starting on a beat.</p>
     <input id="lq" type="text" placeholder="Find a line…" style="margin:4px 0 6px">
-    <div id="lines" class="lines"><p class="faint">Loading the transcript…</p></div>
+    <div id="lines" class="lines"><p class="faint">Loading the transcript…</p></div>` : ''}
 
     <details class="adv"><summary>Per-clip sound</summary>
     ${clips.length ? clips.map(c => { const m = (S.clip_audio || {})[c.id] || ''; const auto = SND.modes?.[c.id] || 'original';
@@ -774,8 +878,18 @@ function renderSound() {
     <div class="trow" style="margin-top:14px"><span class="dim">Transitions and camera moves</span><button class="ghost" id="tomotion">Motion →</button></div>`;
   $$('#pb [data-prev]').forEach(b => b.onclick = () => playPreview(b.dataset.prev, b));
   $$('#pb [data-use]').forEach(b => b.onclick = () => useTrack(b.dataset.use, b));
-  $('#mgo').onclick = () => searchMusic($('#mq').value);
-  $('#mq').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') searchMusic($('#mq').value); };
+  if ($('#mgo')) { $('#mgo').onclick = () => searchMusic($('#mq').value);
+    $('#mq').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') searchMusic($('#mq').value); }; }
+  if ($('#esgo')) $('#esgo').onclick = async () => { $('#esmsg').textContent = 'Checking…';
+    try { await api('/api/music/key', {key: $('#eskey').value}); toast('Epidemic Sound connected'); await reloadSound(); searchMusic(); }
+    catch (e) { $('#esmsg').textContent = e.message || 'That key did not work.'; } };
+  if ($('#eskey')) $('#eskey').onkeydown = e => e.stopPropagation();
+  $('#ownsong').onclick = () => $('#songfile').click();
+  $('#songfile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) useOwnSong(f); };
+  if ($('#nomusic')) $('#nomusic').onclick = async () => { SND = await api(BASE + '/api/sound/remove', {}); loadMusicPeaks(); mixChanged(); renderSound(); draw();
+    toast(TALKS() ? 'Music removed' : 'Music removed. Re-make the cut for a steady pace with the clips’ own sound.'); };
+  if (!t && $('#beatgo')) { $$('#sbeats button').forEach(b => b.onclick = async () => { await saveSound({shot_beats: +b.dataset.v}); renderSound(); });
+    $('#beatgo').onclick = makeBeatEdit; }
   if (t) {
     $('#mixon').onclick = () => { setMix(!mixOn); renderSound(); };
     ['mdb', 'ddb'].forEach(id => { const r = $('#' + id);
@@ -814,9 +928,18 @@ function renderSound() {
   $$('[data-rmfx]').forEach(b => b.onclick = async () => { const fx = [...SND.sound.sfx]; fx.splice(+b.dataset.rmfx, 1); await saveSound({sfx: fx}); renderSound(); draw(); });
   $$('[data-fxdb]').forEach(r => r.onchange = async () => { const fx = [...SND.sound.sfx]; fx[+r.dataset.fxdb] = {...fx[+r.dataset.fxdb], db: +r.value}; await saveSound({sfx: fx}); });
   $$('[data-at]').forEach(x => x.onclick = () => seekRec(+x.dataset.at));
-  $('#lq').onkeydown = e => e.stopPropagation();
-  $('#lq').oninput = () => renderLines();
-  loadLines();
+  if ($('#lq')) { $('#lq').onkeydown = e => e.stopPropagation(); $('#lq').oninput = () => renderLines(); loadLines(); }
+}
+function TALKS() { return ['talking', 'presentation'].includes(SND?.mode || 'talking'); }
+async function useOwnSong(f) {
+  const b = $('#ownsong'); b.disabled = true; b.textContent = 'Reading the beat…';
+  try {
+    const r = await fetch(`${BASE}/api/capture/song?name=${encodeURIComponent(f.name)}`, {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: f});
+    const jr = await r.json(); if (!r.ok) throw new Error(jr.error || 'upload failed');
+    const j = await waitJob(jr.job); if (j.status === 'error') throw new Error(j.error);
+    await reloadSound(); mixState = 'stale'; setMix(true);
+    toast(`Using “${j.track.title}” (${Math.round(j.track.bpm)} BPM). ${TALKS() ? 'Move cuts onto its beat below.' : 'Press Make the beat edit to cut to it.'}`);
+  } catch (e) { toast(e.message || 'That song could not be used'); b.disabled = false; b.textContent = '♪ Use my own song…'; }
 }
 // --- lines to unmute ---------------------------------------------------------------
 let LINES = null, lineAudio = null;
@@ -861,7 +984,7 @@ async function makeBeatEdit() {
     if (j.status === 'error') throw new Error(j.error);
     undo.push(JSON.stringify(rc.clips)); rc = j.roughcut; rebuild(); draw(); refreshOverlays(); loadFraming();
     await reloadSound(); mixState = 'stale'; setMix(true); seekRec(0);
-    toast(`Beat edit ready: ${rc.clips.length} shots, all on the beat`);
+    toast(SND.sound.track ? `Beat edit ready: ${rc.clips.length} shots, all on the beat` : `Cut ready: ${rc.clips.length} shots`);
   } catch (e) { toast(e.message || 'The beat edit failed'); b.disabled = false; b.textContent = '♩ Make the beat edit'; }
 }
 const STRIPS = [['voice', 'Voices & clip audio'], ['music', 'Music'], ['sfx', 'Effects'], ['master', 'Master']];
@@ -1161,7 +1284,7 @@ function draw() {
     ctx.restore();
     ctx.strokeStyle = 'rgba(198,192,230,.7)'; ctx.lineWidth = 1; rr(x0 + .5, LM + .5, w - 1, 29, 5); ctx.stroke();
     ctx.fillStyle = '#c6c0e6'; ctx.fillRect(x0 + 2, LM + 9, 2, 12); ctx.fillRect(x1 - 4, LM + 9, 2, 12);
-  } else if (!S?.track) { ctx.fillStyle = '#4c4a55'; ctx.fillText('No music yet: pick a song in Sound', X(0) + 6, LM + 19); }
+  } else if (!S?.track) { ctx.fillStyle = '#4c4a55'; ctx.fillText(SND?.mode === 'jam' ? 'The recording’s own sound plays as the music' : 'No music yet: pick a song in Sound', X(0) + 6, LM + 19); }
   (S?.sfx || []).forEach(x => { ctx.fillStyle = '#e8c37a'; ctx.beginPath(); const px = X(x.at);
     ctx.moveTo(px, LM - 1); ctx.lineTo(px + 5, LM + 5); ctx.lineTo(px, LM + 11); ctx.lineTo(px - 5, LM + 5); ctx.fill(); });
   (P?.notes || []).forEach(n => { ctx.fillStyle = '#e8c37a'; ctx.beginPath(); ctx.moveTo(X(n.t) - 4, 3); ctx.lineTo(X(n.t) + 4, 3); ctx.lineTo(X(n.t), 9); ctx.fill(); });
