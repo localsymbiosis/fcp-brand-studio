@@ -513,6 +513,8 @@ def music_dir(project: Project) -> Path:
 def clip_mode(sound: dict, clip: dict, music_ratio: float | None, voice_ok: bool) -> str:
     """How a clip's own audio is used under the new music."""
     mode = (sound.get("clip_audio") or {}).get(clip["id"])
+    if mode not in ("original", "voice", "mute") and clip.get("kind") == "jam":
+        return "original"  # a jam's own sound is the music
     if mode not in ("original", "voice", "mute"):
         mode = sound.get("default_audio")
     if mode in ("original", "voice", "mute"):
@@ -749,6 +751,9 @@ def build_mix(project: Project, edl: list[dict], rc: dict, sound: dict, out: Pat
         vo, mu_, fx_, ma = mx["voice"], mx["music"], mx["sfx"], mx["master"]
         inputs = ["-i", str(dlg)]
         vchain = ",".join([*eq_chain(vo["eq"]), f"volume={-120 if vo['mute'] else vo['db']}dB"])
+        if rc.get("jam") and total > 3:  # a part of a jam: in clean, out with a short fade
+            from .jam import FADE_IN, FADE_OUT
+            vchain += f",afade=t=in:d={FADE_IN},afade=t=out:st={max(0.0, total - FADE_OUT):.3f}:d={FADE_OUT}"
         fc = [f"[0:a]{vchain},apad=whole_dur={length:.3f}[d]"]
         mixes = ["[d]"]
         track = sound.get("track")

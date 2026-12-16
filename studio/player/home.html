@@ -204,13 +204,14 @@ const MODES = [
   ['music_video', '🎵', 'Music video', 'Your song plays start to finish, never cut. The footage is cut to its beat. 15 sec to 2 min, made for socials.'],
   ['broll', '🎞', 'No talking', 'B-roll, process, places. Cut to music, or at a steady pace with the clips’ own sound.'],
   ['presentation', '🖥', 'Presentation', 'Open your slides (PDF, Keynote, PowerPoint) and narrate over them on camera.'],
+  ['jam', '🎸', 'Jam', 'A recording of you playing. Its own sound plays unbroken; obCINE finds the best parts and makes a clip of each.'],
 ];
 const MUSIC = {own: 'My own song', epidemic: 'Find one on Epidemic Sound', none: 'No music'};
 const blank = () => ({ mode:'', title:'', creative_direction:'', formats:['16:9'], survey_questions:'', objectives:'', footage:[], references:[], broll:[], slides:[],
   song:'', song_start:'auto', music_source:'', target_length_s:60, performance:'quiet', brand_kit: kits[0]?.id || '' });
 const W = { step: 0, data: blank() };
 let esOn = false;
-const lensFor = m => (m === 'music_video' || m === 'broll') ? [[15,'15 sec'],[30,'30 sec'],[45,'45 sec'],[60,'1 min'],[90,'90 sec'],[120,'2 min']]
+const lensFor = m => (m === 'music_video' || m === 'broll' || m === 'jam') ? [[15,'15 sec'],[30,'30 sec'],[45,'45 sec'],[60,'1 min'],[90,'90 sec'],[120,'2 min']]
   : [[30,'30 sec'],[60,'1 min'],[90,'90 sec'],[120,'2 min'],[180,'3 min'],[300,'5 min'],[0,'No limit, just the good parts']];
 const defMusic = m => ({talking: esOn ? 'epidemic' : 'none', music_video: 'own', broll: esOn ? 'epidemic' : 'none', presentation: 'none'})[m];
 const S_KIND = { title: 'What are you making?', render: d => `
@@ -218,7 +219,8 @@ const S_KIND = { title: 'What are you making?', render: d => `
     <div class="modes">${MODES.map(([k, ic, l, t]) => `<div class="opt mode ${d.mode === k ? 'on' : ''}" data-mode="${k}"><span class="ic">${ic}</span><b>${l}</b><span class="sub">${t}</span></div>`).join('')}</div>`,
   after: d => document.querySelectorAll('[data-mode]').forEach(o => o.onclick = () => {
     const m = o.dataset.mode; if (d.mode !== m) { d.mode = m; d.music_source = defMusic(m);
-      if (lensFor(m).every(([k]) => k !== d.target_length_s)) d.target_length_s = (m === 'music_video' || m === 'broll') ? 30 : 60; }
+      if (lensFor(m).every(([k]) => k !== d.target_length_s)) d.target_length_s = (m === 'music_video' || m === 'broll' || m === 'jam') ? 30 : 60;
+      if (m === 'music_video' || m === 'jam') d.formats = ['9:16']; }
     W.step++; showStep(); }),
   check: d => d.mode ? '' : 'Pick one to continue.' };
 const S_DETAILS = { title: "Name and feel", render: d => `
@@ -231,6 +233,9 @@ const S_DETAILS = { title: "Name and feel", render: d => `
       `<div class="opt ${d.formats.includes(k)?'on':''}" data-fmt="${k}">${l}</div>`).join('')}</div>
     <label class="f">How long?</label>
     <div class="opts">${lensFor(d.mode).map(([k,l]) => `<div class="opt ${d.target_length_s===k?'on':''}" data-len="${k}">${l}</div>`).join('')}</div>
+    ${d.mode === 'jam' ? `<label class="f">How many clips should it suggest?</label>
+    <div class="opts">${[3, 5, 8].map(n => `<div class="opt ${(d.parts || 5) === n ? 'on' : ''}" data-parts="${n}">${n}</div>`).join('')}</div>
+    <p class="hint" style="margin-top:8px">Each clip starts and ends on a musical phrase. You can change any of them, or add your own, in the editor.</p>` : ''}
     ${d.mode === 'talking' ? '<p class="hint" style="margin-top:8px">The app ranks every answer and keeps only the strongest ones that fit. The rest stay one click away in the editor.</p>' : ''}
     <label class="f">Brand kit</label>
     <div class="opts">${[{id:'',name:'None'}, ...kits].map(k => `<div class="opt ${(d.brand_kit||'')===k.id?'on':''}" data-kit="${esc(k.id)}">${esc(k.name)}</div>`).join('')}
@@ -266,7 +271,7 @@ const S_SLIDES = { title: 'Your presentation', render: d => `
   after: d => { picker('slides', d); picker('footage', d); },
   check: d => (d.slides || []).length ? '' : 'Choose your presentation.' };
 const S_CLIPS = { title: 'Which clips should it use?', render: d => `
-    <p class="hint">Pick just the clips you want${d.mode === 'talking' ? ', including any separate audio recordings' : ''}. Your files stay where they are; nothing is moved, copied or uploaded.</p>
+    <p class="hint">${d.mode === 'jam' ? 'Pick your jam recordings. Each one is searched for its best parts.' : 'Pick just the clips you want'}${d.mode === 'jam' ? '' : ''}${d.mode === 'talking' ? ', including any separate audio recordings' : ''}. Your files stay where they are; nothing is moved, copied or uploaded.</p>
     <div id="pick-footage"></div>
     ${d.mode === 'talking' ? `<details><summary>Optional: b-roll or reference videos</summary>
       <label class="f">B-roll</label><div id="pick-broll"></div>
@@ -283,7 +288,8 @@ const S_READY = { title: 'Ready to go', render: d => {
     const what = {talking: 'It makes light stand-in copies, syncs separate audio, transcribes every word, finds your questions, cuts dead air and keeps the best answers.',
       music_video: 'It makes light stand-in copies, maps the song’s beats and sections, then cuts your footage to it, skipping soft, dark and shaky frames. No transcription, so it’s quick.',
       broll: 'It makes light stand-in copies, finds every shot change, and cuts the best shots ' + (d.music_source === 'none' ? 'at a steady pace.' : 'to the music.'),
-      presentation: 'It turns each slide into a page. Then open Record to talk over them on camera.'}[d.mode];
+      presentation: 'It turns each slide into a page. Then open Record to talk over them on camera.',
+      jam: 'It makes light stand-in copies, listens to each recording for its beat and its strongest stretches, finds the players in shot, and suggests the best parts. No transcription, no music added.'}[d.mode];
     return `<p class="hint">${what} You can close this window and come back.</p>
     <dl class="review">
       <dt>Type</dt><dd>${m[1]} ${m[2]}</dd>
@@ -291,14 +297,15 @@ const S_READY = { title: 'Ready to go', render: d => {
       ${d.creative_direction ? `<dt>Feel</dt><dd>${esc(d.creative_direction)}</dd>` : ''}
       ${d.mode === 'talking' && lines(d.survey_questions).length ? `<dt>Questions</dt><dd>${esc(lines(d.survey_questions).join('\n'))}</dd>` : ''}
       <dt>Length</dt><dd>${d.target_length_s ? fmtDur(d.target_length_s) : 'No limit'}</dd>
-      <dt>Music</dt><dd>${d.music_source === 'own' ? esc(d.song.split('/').pop()) + (d.song_start === 'auto' && d.mode !== 'talking' ? ', best part' : '') : MUSIC[d.music_source] || 'None'}</dd>
+      ${d.mode === 'jam' ? `<dt>Clips</dt><dd>${d.parts || 5} suggested</dd>` : ''}
+      ${d.mode === 'jam' ? '' : '<dt>Music</dt><dd>'}${d.mode === 'jam' ? '' : `${d.music_source === 'own' ? esc(d.song.split('/').pop()) + (d.song_start === 'auto' && d.mode !== 'talking' ? ', best part' : '') : MUSIC[d.music_source] || 'None'}</dd>`}
       ${d.slides.length ? `<dt>Slides</dt><dd>${esc(d.slides.map(f => f.split('/').pop()).join('\n'))}</dd>` : ''}
       ${d.footage.length ? `<dt>Clips</dt><dd>${esc(d.footage.map(f => f.split('/').pop()).join('\n'))}</dd>` : ''}
       <dt>Brand kit</dt><dd>${esc((kits.find(k => k.id === d.brand_kit) || {name: 'None'}).name)}</dd>
     </dl><div class="err" id="werr"></div>`; } };
 const steps = () => ({talking: [S_KIND, S_DETAILS, S_QUESTIONS, S_CLIPS, S_MUSIC, S_READY],
   music_video: [S_KIND, S_DETAILS, S_MUSIC, S_CLIPS, S_READY], broll: [S_KIND, S_DETAILS, S_CLIPS, S_MUSIC, S_READY],
-  presentation: [S_KIND, S_DETAILS, S_SLIDES, S_MUSIC, S_READY]})[W.data.mode] || [S_KIND, S_DETAILS, S_CLIPS, S_READY];
+  presentation: [S_KIND, S_DETAILS, S_SLIDES, S_MUSIC, S_READY], jam: [S_KIND, S_DETAILS, S_CLIPS, S_READY]})[W.data.mode] || [S_KIND, S_DETAILS, S_CLIPS, S_READY];
 const lines = t => String(t||'').split('\n').map(s => s.trim()).filter(Boolean);
 async function openWizard() { W.step = 0; W.data = blank(); $('#wiz').style.display = 'flex'; showStep();
   try { esOn = !!(await api('/api/music/status')).epidemic; } catch {} }
@@ -315,6 +322,8 @@ function showStep() {
     document.querySelectorAll('[data-kit]').forEach(x => x.classList.remove('on')); o.classList.add('on'); W.data.brand_kit = o.dataset.kit; });
   document.querySelectorAll('[data-len]').forEach(o => o.onclick = () => {
     document.querySelectorAll('[data-len]').forEach(x => x.classList.remove('on')); o.classList.add('on'); W.data.target_length_s = +o.dataset.len; });
+  document.querySelectorAll('[data-parts]').forEach(o => o.onclick = () => {
+    document.querySelectorAll('[data-parts]').forEach(x => x.classList.remove('on')); o.classList.add('on'); W.data.parts = +o.dataset.parts; });
   document.querySelectorAll('[data-perf]').forEach(o => o.onclick = () => {
     document.querySelectorAll('[data-perf]').forEach(x => x.classList.remove('on')); o.classList.add('on'); W.data.performance = o.dataset.perf; });
   document.querySelectorAll('[data-fmt]').forEach(o => o.onclick = () => {

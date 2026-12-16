@@ -266,16 +266,26 @@ ASPECTS = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0, "4:5": 4 / 5}
 SIZES = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080), "4:5": (1080, 1350)}
 
 
-def framing(project: Project, edl: list[dict], aspect: str) -> list[dict]:
+def framing(project: Project, edl: list[dict], aspect: str, rc: dict | None = None) -> list[dict]:
     """Per piece of the cut, the crop path that keeps the subject in frame."""
     target = ASPECTS.get(aspect, 16 / 9)
     out, cache = [], {}
+    rc = rc or project.read_json(project.roughcut_path) or {}
+    frames_of = {c["id"]: c.get("frame") for c in rc.get("clips") or [] if c.get("frame")}
     for p in edl:
         m = p["media"]
         src = (m.get("width") or 16) / (m.get("height") or 9)
         crop_w = min(1.0, target / src)
         if m["id"] not in cache:
             cache[m["id"]] = project.read_json(subjects_path(project, m["id"]))
+        fr = frames_of.get(p.get("clip"))
+        if fr and crop_w < 0.999:  # a jam part: who's in frame was chosen
+            from .jam import frame_keys
+            got = frame_keys(project, m, p["in"], p["out"], crop_w, fr)
+            out.append({"media": m["id"], "in": p["in"], "out": p["out"], "rec_in": p["rec_in"],
+                        "crop_w": 1.0 if got.get("wide") else round(crop_w, 4), "keys": got["keys"],
+                        "wide": bool(got.get("wide"))})
+            continue
         keys = camera_path(cache[m["id"]], p["in"], p["out"], crop_w) if crop_w < 0.999 else []
         out.append({"media": m["id"], "in": p["in"], "out": p["out"], "rec_in": p["rec_in"],
                     "crop_w": round(crop_w, 4), "keys": keys})

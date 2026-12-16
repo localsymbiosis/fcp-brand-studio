@@ -28,6 +28,7 @@ MODES = {
     "music_video": {"label": "Music video", "transcribe": False, "music": "own"},
     "broll": {"label": "No talking", "transcribe": False, "music": "epidemic"},
     "presentation": {"label": "Presentation", "transcribe": False, "music": "none"},
+    "jam": {"label": "Jam", "transcribe": False, "music": "none"},
 }
 MUSIC_SOURCES = ("own", "epidemic", "none")
 SLIDE_EXT = {".pdf", ".key", ".pptx", ".ppt", ".odp"}

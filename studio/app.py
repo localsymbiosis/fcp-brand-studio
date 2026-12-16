@@ -193,7 +193,8 @@ class Library:
                      performance=data.get("performance") or "quiet",
                      brand_kit=data.get("brand_kit") or None,
                      mode=mode, music_source=src_music, music=src_music != "none",
-                     song_start=data.get("song_start") if data.get("song_start") in ("auto", "beginning") else "auto")
+                     song_start=data.get("song_start") if data.get("song_start") in ("auto", "beginning") else "auto",
+                     parts=max(1, min(10, int(data.get("parts") or 5))))
         p.write_json(p.brief_path, brief)
         counts = {"raw": link_paths(footage, p.dir("raw"), skip=self.root)}
         for key in ("references", "broll"):
@@ -276,6 +277,8 @@ class Library:
             mode = modes.mode_of(p.brief)
             if mode == "presentation":
                 return self._run_slides(p, state, save, log, prog)
+            if mode == "jam":
+                return self._run_jam(p, state, save, log, prog)
             prog("ingest")(0)
             ingest_mod.ingest(p, log=log, progress=prog("ingest"))
             prog("analyze")(0)
@@ -342,6 +345,23 @@ class Library:
         state.update(status="done", progress=1.0, stage="review", finished=time.time(),
                      message=f"{'Beat edit' if has else 'Edit'} ready: {len(rc['clips'])} shots, "
                              f"{s['cut_s']:.0f} s{' on the beat' if has else ''}")
+        save()
+
+    def _run_jam(self, p: Project, state: dict, save, log, prog) -> None:
+        """A jam: no transcription, no music. Listen to each recording, find
+        its best parts and the players in shot, and open the best part."""
+        from . import jam
+        prog("ingest")(0)
+        ingest_mod.ingest(p, log=log, progress=prog("ingest"))
+        prog("music")(0)
+        n = int(p.brief.get("parts") or 5)
+        d = jam.find_parts(p, float(p.brief.get("target_length_s") or 30), n=n, log=log)
+        if not d["parts"]:
+            raise ValueError("No part of the recording is long enough for that length. Pick a shorter one.")
+        best = min(d["parts"], key=lambda x: x.get("rank", 99))
+        jam.open_part(p, best["id"])
+        state.update(status="done", progress=1.0, stage="review", finished=time.time(),
+                     message=f"{len(d['parts'])} parts found. Tick the ones to export.")
         save()
 
     def _run_slides(self, p: Project, state: dict, save, log, prog) -> None:

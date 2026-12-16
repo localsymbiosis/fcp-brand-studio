@@ -320,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
             from . import motion
             return self._json({"texts": motion.load_texts(p), "presets": motion.PRESETS,
                                "positions": motion.POSITIONS, "sizes": motion.SIZES})
+        if path == "/api/jam":
+            return self._json(jam_state(p))
         if path == "/api/lines":
             from . import beatcut
             return self._json({"lines": beatcut.lines(p)})
@@ -412,6 +414,8 @@ class Handler(BaseHTTPRequestHandler):
             from . import modes
             modes.remove_music(p)
             return self._json(sound_state(p))
+        if path in ("/api/sound/beatcut", "/api/sound/snap", "/api/sound/use") and p.brief.get("mode") == "jam":
+            return self._json({"error": "A jam plays its own sound: change its parts in the Jam panel."}, 400)
         if path == "/api/sound/beatcut":
             from . import beatcut, modes
 
@@ -441,6 +445,48 @@ class Handler(BaseHTTPRequestHandler):
                 music.build_mix(p, edl, rc, music.load_sound(p), out, final=False, log=lambda *_: None)
                 return {"url": f"renders/mix.wav?v={int(time.time())}"}
             return self._json({"job": run_job(self.jobs, "mix", mix)})
+        return self._json({"error": "not found"}, 404)
+
+    def jam_post(self, p: Project, path: str, data: dict):
+        from . import jam
+        if path == "/api/jam/find":
+            length = float(data.get("length") or p.brief.get("target_length_s") or 30)
+
+            def find():
+                d = jam.find_parts(p, length, n=int(data.get("n") or p.brief.get("parts") or 5), log=lambda *_: None)
+                return {"jam": jam_state(p), "roughcut": p.read_json(p.roughcut_path)}
+            return self._json({"job": run_job(self.jobs, "jam", find)})
+        if path == "/api/jam/open":
+            rc = jam.open_part(p, str(data["id"]))
+            return self._json({"roughcut": rc, "jam": jam_state(p)})
+        if path == "/api/jam/part":
+            jam.update_part(p, str(data["id"]), data)
+            return self._json({"jam": jam_state(p), "roughcut": p.read_json(p.roughcut_path)})
+        if path == "/api/jam/add":
+            part = jam.add_part(p, str(data["media"]), float(data.get("at") or 0),
+                                float(data.get("length") or jam.load(p).get("length") or 30))
+            rc = jam.open_part(p, part["id"])
+            return self._json({"jam": jam_state(p), "roughcut": rc})
+        if path == "/api/jam/remove":
+            jam.remove_part(p, str(data["id"]))
+            return self._json({"jam": jam_state(p), "roughcut": p.read_json(p.roughcut_path)})
+        if path == "/api/jam/export":
+            style = st_mod.project_style(p, self.kits)
+            job = f"jamexport-{int(time.time())}"
+            self.jobs[job] = {"status": "running", "progress": 0}
+
+            def work():
+                try:
+                    def prog(f):
+                        self.jobs[job] = {"status": "running", "progress": round(f, 3)}
+                    opts = {"resolution": "1080", "quality": "high", "captions": False,
+                            "aspect": (p.brief.get("formats") or ["9:16"])[0], **(data.get("opts") or {})}
+                    done = jam.export_parts(p, style, opts, ids=data.get("ids"), progress=prog, log=lambda *_: None)
+                    self.jobs[job] = {"status": "done", "progress": 1, "files": done}
+                except Exception as e:  # noqa: BLE001 - surfaced to the page
+                    self.jobs[job] = {"status": "error", "error": str(e)[-600:]}
+            threading.Thread(target=work, daemon=True).start()
+            return self._json({"job": job})
         return self._json({"error": "not found"}, 404)
 
     def capture_post(self, p: Project, path: str):
@@ -477,6 +523,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"job": run_job(self.jobs, "take", take)})
             if path == "/api/capture/song":  # your own song, from the Sound panel
                 from . import modes
+                if p.brief.get("mode") == "jam":
+                    raise ValueError("A jam plays its own sound.")
                 capture.receive(self.rfile, n, tmp)
                 name = q.get("name") or f"Song{ext}"
 
@@ -540,6 +588,9 @@ class Handler(BaseHTTPRequestHandler):
                     for old in sorted(hist.glob("*.json"))[:-50]:
                         old.unlink()
                 p.write_json(p.roughcut_path, data)
+                if data.get("jam"):
+                    from . import jam
+                    jam.sync_from_cut(p, data)
                 p.set_stage("rough_cut", "approved" if data.get("approved") else "awaiting_approval")
                 return self._json({"ok": True, "stats": summarize(data)})
             if path == "/api/texts":
@@ -566,6 +617,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/style":
                 st_mod.save_style(p, data)
                 return self._json({"style": public_style(st_mod.project_style(p, self.kits))})
+            if path.startswith("/api/jam"):
+                return self.jam_post(p, path, data)
             if path == "/api/export":
                 job = f"export-{int(time.time())}"
                 self.jobs[job] = {"status": "running", "progress": 0}
@@ -622,6 +675,19 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, json.JSONDecodeError) as e:
             return self._json({"error": str(e)}, 400)
         return self._json({"error": "not found"}, 404)
+
+
+def jam_state(p: Project, d: dict | None = None) -> dict:
+    """Parts, and the players found in each recording (for the framing picker)."""
+    from . import jam
+    d = d or jam.load(p)
+    media = {m["id"]: m for m in p.read_json(p.media_index_path, []) or []}
+    players = {}
+    for mid in {x["media"] for x in d["parts"]}:
+        sub = p.read_json(p.work / "jam" / f"{mid}.subjects.json") or {}
+        m = media.get(mid) or {}
+        players[mid] = {"players": sub.get("players") or [], "width": m.get("width"), "height": m.get("height")}
+    return {**d, "players": players, "lengths": list(jam.PART_LENGTHS), "cameras": list(jam.CAMERAS)}
 
 
 def sound_state(p: Project) -> dict:
