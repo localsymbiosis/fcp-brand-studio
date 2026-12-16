@@ -312,7 +312,12 @@ class Library:
             state.update(status="error", message="Stopped. Try again picks up where it left off.")
             save()
         except Exception as e:
-            state.update(status="error", message=str(e) or e.__class__.__name__)
+            msg = str(e) or e.__class__.__name__
+            if "Operation not permitted" in msg:  # macOS privacy (TV / Photos / Music libraries, some drives)
+                msg = ("Your Mac blocked obCINE from reading this footage. Copy the clips into an ordinary folder "
+                       "such as Movies and start again with the copies, or allow access in System Settings › "
+                       "Privacy & Security (Media & Apple Music, or Files and Folders), then click Try again.")
+            state.update(status="error", message=msg)
             log(traceback.format_exc()[-1500:])
         finally:
             self.cancel.discard(p.root.name)
